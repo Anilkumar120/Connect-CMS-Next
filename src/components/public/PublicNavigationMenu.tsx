@@ -57,6 +57,7 @@ type Props = {
   menuId?: string;
   menuLocation?: string;
   menuItemStyles?: ResponsiveMenuItemStyles;
+  submenuItemStyles?: ResponsiveMenuItemStyles;
   mobilePanelBackground?: string;
   mobilePanelBackgroundType?: string;
   mobilePanelGradient?: { angle?: number; color1?: string; color2?: string };
@@ -113,7 +114,7 @@ function safeImage(value: unknown): string {
 function safeCssColor(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const color = value.trim();
-  return /^(#[\da-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent|var\(--builder-prop-[a-zA-Z0-9_-]+(?:,\s*[^;{}<>]+)?\))$/i.test(color)
+  return /^(#[\da-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent|var\(--builder-(?:prop|color)-[a-zA-Z0-9_-]+(?:,\s*[^;{}<>]+)?\))$/i.test(color)
     ? color
     : undefined;
 }
@@ -136,10 +137,13 @@ function safeSelectorValue(value: string): string {
 function buildMenuItemCss(
   nodeId: string,
   menuItemStyles: ResponsiveMenuItemStyles | undefined,
+  submenu = false,
 ): string {
   if (!menuItemStyles || typeof menuItemStyles !== "object") return "";
   const root = `[data-builder-menu-id="${safeSelectorValue(nodeId)}"]`;
-  const item = `${root} .${styles.menuItemLink}`;
+  const item = submenu
+    ? `${root} .${styles.submenu} .${styles.menuItemLink}`
+    : `${root} .${styles.menuItemLink}`;
   const rules: string[] = [];
 
   const createRules = (device: "desktop" | "tablet" | "mobile") => {
@@ -290,6 +294,7 @@ export default function PublicNavigationMenu({
   menuId,
   menuLocation = "HEADER",
   menuItemStyles,
+  submenuItemStyles,
   mobilePanelBackground = "#ffffff",
   mobilePanelBackgroundType,
   mobilePanelGradient,
@@ -346,6 +351,7 @@ export default function PublicNavigationMenu({
   };
   const responsiveCss = [
     buildMenuItemCss(instanceId, menuItemStyles),
+    buildMenuItemCss(instanceId, submenuItemStyles, true),
     buildMenuResponsiveCss(instanceId, alignment, alignmentResponsive, responsiveSettings, {
       iconColor,
       toggleHoverIconColor,

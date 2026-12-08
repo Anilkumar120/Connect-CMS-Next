@@ -19,6 +19,10 @@ import {
 import PublicNavigationMenu, {
   type PublicNavigationMenuItem,
 } from "./PublicNavigationMenu";
+import BuilderBackgroundSlideshow from "./BuilderBackgroundSlideshow";
+import BuilderBackgroundVideo from "./BuilderBackgroundVideo";
+import PublicBuilderAlert from "./PublicBuilderAlert";
+import PublicBuilderImageGallery from "./PublicBuilderImageGallery";
 import BuilderVideoPlayer from "./BuilderVideoPlayer";
 import BuilderDynamicLink from "./BuilderDynamicLink";
 import BannerSlider, { type BannerSliderSlide } from "./BannerSlider";
@@ -34,6 +38,17 @@ import PublicBuilderLoginForm from "./PublicBuilderLoginForm";
 import PublicPostNavigation from "./PublicPostNavigation";
 
 const imageUrl = (value: unknown) => safeUrl(value, true);
+
+function isSafeBuilderFontStack(value: string): boolean {
+  const family = value.trim();
+  if (!family || family.length > 180) return false;
+  return /^(?:"[^"\r\n]+"|'[^'\r\n]+'|[\p{L}\d _-]+)(?:\s*,\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[\p{L}\d _-]+))*$/u.test(family);
+}
+
+function getGoogleFontFamily(fontStack: string): string {
+  const first = fontStack.split(",")[0]?.trim().replace(/^(["'])(.*)\1$/, "$2") || "";
+  return isSafeBuilderFontStack(first) ? first : "";
+}
 
 function safeUrl(value: unknown, image = false): string {
   if (typeof value !== "string" || !value.trim() || /^(javascript|vbscript|data):/i.test(value)) {
@@ -231,7 +246,7 @@ function nodeStyleForDevice(
   }
   // BUILDER_CONTENT_WIDTH_DEFAULT_V5
 
-  if (["section", "container", "row", "column", "grid"].includes(node.type)) {
+  if (["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
     style.display = responsive(s.display, device) || (node.type === "grid" ? "grid" : "flex");
     if (style.display === "flex" && !style.flexDirection) {
       style.flexDirection =
@@ -348,10 +363,29 @@ function nodeStyle(node: BuilderNode): CSSProperties {
   for (const value of resolved) {
     Object.keys(value).forEach((key) => keys.add(key));
   }
+  for (const device of devices) {
+    const hoverStyles = resolveBuilderStyles(node.styles, device);
+    if (hoverStyles.colorHover !== undefined) keys.add("color");
+    if (hoverStyles.backgroundHover) {
+      Object.keys(backgroundStyle(hoverStyles.backgroundHover, device)).forEach((key) => keys.add(key));
+    }
+    if (hoverStyles.borderHover) {
+      keys.add("borderStyle");
+      keys.add("borderWidth");
+      keys.add("borderColor");
+      keys.add("borderRadius");
+    }
+    if (hoverStyles.boxShadowHover !== undefined) keys.add("boxShadow");
+    if (hoverStyles.opacityHover !== undefined) keys.add("opacity");
+    if (hoverStyles.transformSettingsHover) {
+      keys.add("transform");
+      keys.add("transformOrigin");
+    }
+  }
 
   const result: Record<string, string | number> = {};
   for (const key of keys) {
-    if (key === "gap" && ["section", "container", "row", "column", "grid"].includes(node.type)) {
+    if (key === "gap" && ["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
       continue;
     }
     const desktopValue = (resolved[0] as Record<string, unknown>)[key];
@@ -387,7 +421,7 @@ function cssPropertyName(property: string): string {
 
 function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
   const rules: string[] = [];
-  const layoutTypes = new Set(["section", "container", "row", "column", "grid"]);
+  const layoutTypes = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
   const devices = ["desktop", "tablet", "mobile"] as const;
 
   const cssValue = (value: unknown): string | undefined => {
@@ -625,6 +659,15 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(root, "--builder-prop-social-align-items", isInherited ? (isBlock ? "flex-start" : "center") : isBlock ? flexAlignment : "center");
         add(root, "--builder-prop-social-width", isInherited ? "var(--builder-style-width, auto)" : "var(--builder-style-width, 100%)");
       }
+      if (node.type === "social-icons") {
+        const selectedAlignment = String(widgetProps.alignment || "inherit");
+        const selectedWidthMode = responsive(node.advanced?.widthMode, device) || "default";
+        const socialWidth = selectedAlignment === "inherit" && selectedWidthMode === "default"
+          ? "fit-content"
+          : (responsive(style.width, device) || "100%");
+        add(root, "--builder-prop-social-width", socialWidth);
+      }
+
       const hidden =
         (device === "desktop" && node.advanced?.hideOnDesktop) ||
         (device === "tablet" && node.advanced?.hideOnTablet) ||
@@ -890,13 +933,53 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     `var(--builder-prop-${key}, ${fallback})`;
   const link = (value: unknown) => safeUrl(value) || "#";
 
-  if (["section", "container", "row", "column", "grid"].includes(node.type)) {
+  if (["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
     const Tag = layoutTag(node);
+    const backgrounds = (["desktop", "tablet", "mobile"] as const).map((device) => ({
+      device,
+      background: resolveBuilderStyles(node.styles, device).background,
+    }));
+    const backgroundMedia = backgrounds.filter(
+      ({ background }) =>
+        (background?.type === "slideshow" && (background.slideshow?.length || 0) > 0) ||
+        (background?.type === "video" && Boolean(background.videoUrl))
+    );
+    const hasBackgroundMedia = backgroundMedia.length > 0;
     return (
-      <Tag key={node.id} {...common} style={style}>
+      <Tag
+        key={node.id}
+        {...common}
+        style={hasBackgroundMedia
+          ? { ...style, position: style.position || "relative", isolation: "isolate" }
+          : style}
+      >
+        {backgroundMedia.map(({ device, background }) =>
+          background?.type === "slideshow" ? (
+            <BuilderBackgroundSlideshow
+              key={`${node.id}-${device}`}
+              slides={background.slideshow || []}
+              duration={background.slideshowDuration}
+              transitionDuration={background.slideshowTransitionDuration}
+              device={device}
+            />
+          ) : (
+            <BuilderBackgroundVideo
+              key={`${node.id}-${device}`}
+              url={background?.videoUrl || ""}
+              start={background?.videoStart}
+              end={background?.videoEnd}
+              loop={background?.videoLoop ?? true}
+              muted={background?.videoMute ?? true}
+              device={device}
+            />
+          )
+        )}
         <div
           data-builder-layout-children={node.id}
-          style={layoutChildrenStyle(node)}
+          style={{
+            ...layoutChildrenStyle(node),
+            ...(hasBackgroundMedia ? { position: "relative", zIndex: 1 } : {}),
+          }}
         >
           {children.map((child) => renderNode(child, postContext, postUrlPrefix))}
         </div>
@@ -938,6 +1021,46 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   if (node.type === "archive-title") return <h1 key={node.id} {...common}>{stringProp("title", "Archive")}</h1>;
   if (node.type === "archive-description") return <p key={node.id} {...common}>{stringProp("description")}</p>;
   if (node.type === "pagination") return <nav key={node.id} {...common} aria-label="Pagination"><a href={stringProp("previousUrl", "?page=1")}>{stringProp("previousText", "Previous")}</a><span style={{ margin: "0 12px" }}>{stringProp("currentLabel", "Page")}</span><a href={stringProp("nextUrl", "?page=2")}>{stringProp("nextText", "Next")}</a></nav>;
+
+  if (node.type === "alert") {
+    return <PublicBuilderAlert
+      key={node.id}
+      id={common.id}
+      className={className}
+      title={stringProp("title", "Alert heading")}
+      message={stringProp("message", "Write your notice here.")}
+      alertType={stringProp("alertType", "info")}
+      dismissible={Boolean(props.dismissible)}
+      style={style}
+    />;
+  }
+  if (node.type === "image-gallery") {
+    const rawImages = Array.isArray(props.images) ? props.images : [];
+    const images = rawImages.map((item) => {
+      const entry = typeof item === "string" ? { url: item } : item as Record<string, unknown>;
+      const url = imageUrl(entry.url || entry.src);
+      return url ? { url, alt: String(entry.alt || ""), caption: String(entry.caption || "") } : null;
+    }).filter((item): item is { url: string; alt: string; caption: string } => item !== null);
+    return <PublicBuilderImageGallery
+      key={node.id}
+      images={images}
+      columns={Math.max(1, Math.min(8, Number(props.columns) || 3))}
+      gap={String(style.gap || stringProp("gap", "10px"))}
+      imageRatio={stringProp("imageRatio", "auto")}
+      showCaptions={Boolean(props.caption)}
+      lightbox={props.lightbox !== false}
+      linkTo={stringProp("linkTo", "none")}
+      style={{ ...style, width: style.width || "100%", minWidth: 0 }}
+    />;
+  }
+  if (node.type === "menu-anchor") {
+    const anchorId = stringProp("anchorId", "section-anchor").replace(/[^a-zA-Z0-9_-]/g, "-");
+    return <span key={node.id} {...common} id={anchorId} aria-hidden="true" style={{ ...style, display: "block", height: 0, minHeight: 0 }} />;
+  }
+  if (node.type === "read-more") {
+    const target = stringProp("target", "_self") === "_blank" ? "_blank" : undefined;
+    return <a key={node.id} {...common} href={link(props.url)} target={target} rel={target ? "noopener noreferrer" : undefined}>{stringProp("text", "Read More")}</a>;
+  }
 
   if (node.type === "heading") {
     const level = stringProp("level", "h2");
@@ -1074,7 +1197,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     if (!src && !Icon && !symbol) return null;
     return (
       <span key={node.id} {...common} style={{ ...style, display: style.display || "inline-flex", alignItems: style.alignItems || "center", justifyContent: style.justifyContent || "center", width: style.width, height: style.height, fontSize: style.fontSize || sizeCss, color: style.color || iconColor }}>
-        {src ? <img src={src} alt={stringProp("alt")} style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} /> : Icon ? <Icon size={24} style={{ width: sizeCss, height: sizeCss, color: iconColor }} strokeWidth={Number(props.strokeWidth || 2)} /> : symbol}
+        {src ? <img src={src} alt={stringProp("alt")} style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} /> : Icon ? <Icon size={24} style={{ width: sizeCss, height: sizeCss, color: "currentColor" }} strokeWidth={Number(props.strokeWidth || 2)} /> : symbol}
       </span>
     );
   }
@@ -1086,9 +1209,9 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const responsiveIconColor = styleProp("iconColor", stringProp("iconColor", "#3984e8"));
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const hasIcon = Boolean(iconSrc || Icon || symbol);
-    const icon = !hasIcon ? null : iconSrc ? <img src={iconSrc} alt="" style={{ width: responsiveIconSize, height: responsiveIconSize, objectFit: "contain" }} /> : Icon ? <Icon size={40} style={{ width: responsiveIconSize, height: responsiveIconSize, color: responsiveIconColor }} /> : <span style={{ fontSize: responsiveIconSize, color: responsiveIconColor }}>{symbol}</span>;
+    const icon = !hasIcon ? null : iconSrc ? <img src={iconSrc} alt="" style={{ width: responsiveIconSize, height: responsiveIconSize, objectFit: "contain" }} /> : Icon ? <Icon size={40} style={{ width: responsiveIconSize, height: responsiveIconSize, color: "currentColor" }} /> : <span style={{ fontSize: responsiveIconSize, color: "currentColor" }}>{symbol}</span>;
     const content = <div><h3>{stringProp("title", "Feature Title")}</h3><p>{stringProp("description")}</p></div>;
-    return <div key={node.id} {...common} style={{ ...style, display: style.display || "var(--builder-style-display, flex)", flexDirection: (style.flexDirection || `var(--builder-style-flex-direction, ${position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"})`) as CSSProperties["flexDirection"], alignItems: style.alignItems || "var(--builder-style-align-items, center)", justifyContent: style.justifyContent || "var(--builder-style-justify-content, flex-start)", flexWrap: (style.flexWrap || "var(--builder-style-flex-wrap, nowrap)") as CSSProperties["flexWrap"], gap: style.gap || styleProp("gap", cssLength(props.gap, "12px")) }}>{icon}{content}</div>;
+    return <div key={node.id} {...common} style={{ ...style, color: `var(--builder-style-color, ${responsiveIconColor})`, display: style.display || "var(--builder-style-display, flex)", flexDirection: (style.flexDirection || `var(--builder-style-flex-direction, ${position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"})`) as CSSProperties["flexDirection"], alignItems: style.alignItems || "var(--builder-style-align-items, center)", justifyContent: style.justifyContent || "var(--builder-style-justify-content, flex-start)", flexWrap: (style.flexWrap || "var(--builder-style-flex-wrap, nowrap)") as CSSProperties["flexWrap"], gap: style.gap || styleProp("gap", cssLength(props.gap, "12px")) }}>{icon}{content}</div>;
   }
   if (node.type === "icon-list") {
     const items = Array.isArray(props.items) ? props.items : [];
@@ -1294,6 +1417,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         menuId={stringProp("menuId")}
         menuLocation={stringProp("menuLocation", "HEADER")}
         menuItemStyles={props.menuItemStyles as import("./PublicNavigationMenu").ResponsiveMenuItemStyles}
+        submenuItemStyles={props.submenuItemStyles as import("./PublicNavigationMenu").ResponsiveMenuItemStyles}
         mobilePanelBackground={stringProp("mobilePanelBackground", "#ffffff")}
         mobilePanelBackgroundType={stringProp("mobilePanelBackgroundType", props.mobilePanelGradient && typeof props.mobilePanelGradient === "object" ? "gradient" : "classic")}
         mobilePanelGradient={props.mobilePanelGradient && typeof props.mobilePanelGradient === "object" ? props.mobilePanelGradient as { angle?: number; color1?: string; color2?: string } : undefined}
@@ -1439,10 +1563,16 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const percent = Math.max(0, Math.min(100, Number(props.percentage || 0)));
     return <div key={node.id} {...common}><span>{stringProp("title", "Progress")}</span><progress max={100} value={percent} /> {percent}%</div>;
   }
-  if (node.type === "rating") {
+  if (node.type === "rating" || node.type === "star-rating") {
     const maximum = Math.max(1, Math.min(10, Math.round(Number(props.maxRating || 5))));
-    const rating = Math.max(0, Math.min(maximum, Math.round(Number(props.rating || 0))));
-    return <div key={node.id} {...common}>{"★".repeat(rating)}{"☆".repeat(maximum - rating)}</div>;
+    const rating = Math.max(0, Math.min(maximum, Number(props.rating || 0)));
+    const starColor = stringProp("starColor", "#f59e0b");
+    const emptyColor = stringProp("emptyColor", "#dbe3ed");
+    const starSize = styleProp("starSize", stringProp("starSize", "20px"));
+    return <div key={node.id} {...common} style={{ ...style, display: "inline-flex", alignItems: "center", gap: 2, lineHeight: 1, fontSize: starSize, color: starColor }}>{Array.from({ length: maximum }, (_, index) => {
+      const fill = Math.max(0, Math.min(1, rating - index)) * 100;
+      return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>★</span>;
+    })}{props.showValue ? <small style={{ marginLeft: 6, fontSize: 12, color: style.color || "#64748b" }}>{rating.toFixed(1)} / {maximum}</small> : null}</div>;
   }
   if (node.type === "testimonial") return <blockquote key={node.id} {...common}><p>{stringProp("quote")}</p><strong>{stringProp("name")}</strong><small>{stringProp("role")}</small></blockquote>;
   if (node.type === "flip-box") return <details key={node.id} {...common} style={{ ...style, border: "1px solid #e2e8f0", borderRadius: 10, padding: 18 }}><summary style={{ cursor: "pointer", listStyle: "none" }}><h3>{stringProp("frontTitle", "Front Title")}</h3><p>{stringProp("frontDescription")}</p><span>{stringProp("flipHint", "Click to view more")}</span></summary><div style={{ paddingTop: 14 }}><h3>{stringProp("backTitle", "Back Title")}</h3><p>{stringProp("backDescription")}</p>{stringProp("backButtonUrl") ? <a href={link(props.backButtonUrl)}>{stringProp("backButtonText", "Learn More")}</a> : null}</div></details>;
@@ -1622,14 +1752,13 @@ export default function PublicBuilderDocument({
   const fontFamilies = new Set(
     (globalStyles?.fonts ?? [])
       .map((font) => font.family.trim())
-      .filter(Boolean)
+      .filter(isSafeBuilderFontStack)
   );
   collectFontFamilies(layout.root, fontFamilies);
-  const googleFonts = [...fontFamilies].filter(
-    (family) =>
-      /^[\p{L}\d -]+$/u.test(family) &&
-      !/^(arial|helvetica|sans-serif|serif|monospace|system-ui)$/i.test(family)
-  );
+  const googleFonts = [...new Set([...fontFamilies]
+    .map(getGoogleFontFamily)
+    .filter((family) => family && !/^(arial|helvetica|sans-serif|serif|monospace|system-ui)$/i.test(family))
+  )];
   const googleFontsQuery = new URLSearchParams();
   for (const family of googleFonts) {
     googleFontsQuery.append("family", family);
@@ -1646,6 +1775,20 @@ export default function PublicBuilderDocument({
       )
       .map((color) => [`--builder-color-${color.id}`, color.value])
   );
+  const globalFontVariables: Record<string, string> = {};
+  for (const font of globalStyles?.fonts ?? []) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(font.id) || !isSafeBuilderFontStack(font.family)) continue;
+    globalFontVariables[`--builder-font-${font.id}`] = font.family.trim();
+    if (font.weight && /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(font.weight)) {
+      globalFontVariables[`--builder-font-weight-${font.id}`] = font.weight;
+    }
+    if (font.size && /^\d+(?:\.\d+)?(?:px|rem|em|vw|vh|%)$/.test(font.size)) {
+      globalFontVariables[`--builder-font-size-${font.id}`] = font.size;
+    }
+    if (font.lineHeight && /^(?:\d+(?:\.\d+)?)(?:px|rem|em|%)?$/.test(font.lineHeight)) {
+      globalFontVariables[`--builder-font-line-height-${font.id}`] = font.lineHeight;
+    }
+  }
   const responsiveStyles = [
     responsiveCss(layout.root, documentSelector),
     motionCss(layout.root),
@@ -1680,6 +1823,7 @@ export default function PublicBuilderDocument({
             globalStyles?.fonts.find((font) => font.id === "primary-font")
               ?.family || undefined,
           ...globalColorVariables,
+          ...globalFontVariables,
         } as CSSProperties}
       >
         {responsiveStyles ? (

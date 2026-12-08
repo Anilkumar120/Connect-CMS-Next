@@ -1,0 +1,52 @@
+.root {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  display: none;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.root[data-device="desktop"] {
+  display: block;
+}
+
+@media (max-width: 767px) {
+  .root[data-device="desktop"],
+  .root[data-device="tablet"] {
+    display: none;
+  }
+
+  .root[data-device="mobile"] {
+    display: block;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1024px) {
+  .root[data-device="desktop"],
+  .root[data-device="mobile"] {
+    display: none;
+  }
+
+  .root[data-device="tablet"] {
+    display: block;
+  }
+}
+
+@media (min-width: 1025px) {
+  .root[data-device="tablet"],
+  .root[data-device="mobile"] {
+    display: none;
+  }
+}
+
+.slide {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}

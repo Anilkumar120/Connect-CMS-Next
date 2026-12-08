@@ -17,6 +17,15 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     supportsChildren: true,
   },
   {
+    type: "inner-section",
+    label: "Inner Section",
+    description: "Legacy Elementor-compatible nested section container",
+    category: "Layout",
+    icon: "Columns3",
+    defaultProps: { contentWidth: "100%", htmlTag: "div", direction: "row" },
+    supportsChildren: true,
+  },
+  {
     type: "container",
     label: "Container",
     description: "Flexible flexbox container",
@@ -857,6 +866,58 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       shortcode: "",
     },
   },
+
+  // Elementor core widgets that were absent from the Connect widget palette.
+  {
+    type: "alert",
+    label: "Alert",
+    description: "Dismissible notice with type, title and message",
+    category: "Basic",
+    icon: "BellRing",
+    defaultProps: { title: "Alert heading", message: "Write your notice here.", alertType: "info", dismissible: false },
+  },
+  {
+    type: "image-gallery",
+    label: "Image Gallery",
+    description: "Responsive image gallery with links and captions",
+    category: "Media",
+    icon: "Images",
+    defaultProps: { images: [], columns: 3, gap: "10px", imageRatio: "auto", linkTo: "none", lightbox: true, caption: false },
+  },
+  {
+    type: "menu-anchor",
+    label: "Menu Anchor",
+    description: "Create a page anchor target for navigation links",
+    category: "Site",
+    icon: "Anchor",
+    defaultProps: { anchorId: "section-anchor" },
+  },
+  {
+    type: "read-more",
+    label: "Read More",
+    description: "A link that jumps to the full content or a chosen URL",
+    category: "Dynamic",
+    icon: "BookOpenText",
+    defaultProps: { text: "Read More", url: "#more", target: "_self" },
+  },
+  {
+    type: "star-rating",
+    label: "Star Rating",
+    description: "Display a numeric or fractional star score",
+    category: "Basic",
+    icon: "Star",
+    defaultProps: { rating: 4.5, maxRating: 5, starSize: "20px", starColor: "#f59e0b", emptyColor: "#dbe3ed", showValue: false },
+  },
+  {
+    type: "sidebar",
+    label: "CMS Sidebar",
+    description: "A reusable sidebar area containing nested Builder elements",
+    category: "Layout",
+    icon: "PanelRight",
+    defaultProps: { title: "Sidebar", htmlTag: "aside", contentWidth: "100%" },
+    supportsChildren: true,
+  },
+
 ];
 
 export const BUILDER_WIDGET_CATEGORIES = [

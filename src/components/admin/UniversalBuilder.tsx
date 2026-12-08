@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useContext,
   type ChangeEvent,
   type CSSProperties,
   type ReactNode,
@@ -84,6 +86,8 @@ import BannerSlider, {
   type BannerSliderSlide,
 } from "@/components/public/BannerSlider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
+import BuilderBackgroundVideo from "@/components/public/BuilderBackgroundVideo";
+import BuilderBackgroundSlideshow from "@/components/public/BuilderBackgroundSlideshow";
 import { themeIcons, themeIconLabels } from "@/components/public/theme-icons";
 import {
   builderSpacingCss,
@@ -131,6 +135,41 @@ import {
 type Props = {
   target: BuilderTarget;
 };
+
+const BuilderGlobalColorsContext = createContext<BuilderGlobalStyles["colors"]>([]);
+
+function isSafeBuilderFontStack(value: string): boolean {
+  const family = value.trim();
+  if (!family || family.length > 180) return false;
+  return /^(?:"[^"\r\n]+"|'[^'\r\n]+'|[\p{L}\d _-]+)(?:\s*,\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[\p{L}\d _-]+))*$/u.test(family);
+}
+
+function globalStyleVariables(globalStyles: BuilderGlobalStyles): CSSProperties {
+  const variables: Record<string, string> = {};
+  for (const color of globalStyles.colors) {
+    if (
+      /^[a-zA-Z0-9_-]+$/.test(color.id) &&
+      /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i.test(color.value)
+    ) {
+      variables[`--builder-color-${color.id}`] = color.value;
+    }
+  }
+  for (const font of globalStyles.fonts) {
+    if (/^[a-zA-Z0-9_-]+$/.test(font.id) && isSafeBuilderFontStack(font.family)) {
+      variables[`--builder-font-${font.id}`] = font.family.trim();
+      if (font.weight && /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(font.weight)) {
+        variables[`--builder-font-weight-${font.id}`] = font.weight;
+      }
+      if (font.size && /^\d+(?:\.\d+)?(?:px|rem|em|vw|vh|%)$/.test(font.size)) {
+        variables[`--builder-font-size-${font.id}`] = font.size;
+      }
+      if (font.lineHeight && /^(?:\d+(?:\.\d+)?)(?:px|rem|em|%)?$/.test(font.lineHeight)) {
+        variables[`--builder-font-line-height-${font.id}`] = font.lineHeight;
+      }
+    }
+  }
+  return variables as CSSProperties;
+}
 
 type HistoryState = {
   root: BuilderNode[];
@@ -205,10 +244,17 @@ type RevisionItem = {
   createdAt?: string;
 };
 
+type PublicViewTarget = {
+  key: string;
+  path: string;
+  status: string;
+};
+
 type MediaTarget =
   | "widget"
   | "widgetIcon"
   | "background"
+  | "backgroundSlideshow"
   | "hoverBackground"
   | "backgroundOverlay"
   | "hoverBackgroundOverlay"
@@ -281,6 +327,26 @@ function normalizeBuilderMenus(value: unknown): BuilderMenu[] {
   });
 }
 
+function mergeSiteGlobalStyles(
+  siteStyles: BuilderGlobalStyles | null | undefined,
+  documentStyles: BuilderGlobalStyles | null | undefined,
+): BuilderGlobalStyles {
+  const site = siteStyles || DEFAULT_GLOBAL_STYLES;
+  const document = documentStyles || { colors: [], fonts: [] };
+  const siteColorIds = new Set(site.colors.map((item) => item.id));
+  const siteFontIds = new Set(site.fonts.map((item) => item.id));
+  return {
+    colors: [
+      ...site.colors,
+      ...document.colors.filter((item) => !siteColorIds.has(item.id)),
+    ],
+    fonts: [
+      ...site.fonts,
+      ...document.fonts.filter((item) => !siteFontIds.has(item.id)),
+    ],
+  };
+}
+
 const KIND_LABELS: Record<BuilderKind, string> = {
   header: "Header",
   footer: "Footer",
@@ -291,7 +357,7 @@ const KIND_LABELS: Record<BuilderKind, string> = {
   custom: "Custom Post Type",
 };
 
-const LAYOUT_TYPES = new Set(["section", "container", "row", "column", "grid"]);
+const LAYOUT_TYPES = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
 
 const UNITS = ["px", "%", "rem", "em", "vw", "vh", "auto"];
 
@@ -382,6 +448,45 @@ function findNode(nodes: BuilderNode[], id: string | null): BuilderNode | null {
   }
 
   return null;
+}
+
+function hasResponsiveOverrides(
+  node: BuilderNode,
+  device: Exclude<BuilderDevice, "desktop">,
+): boolean {
+  const styleOverrides = node.styles.responsive?.[device];
+  const hasTopLevelStyleOverride = Object.entries(node.styles).some(
+    ([key, value]) =>
+      key !== "responsive" &&
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      device in value,
+  );
+  const responsiveProps = node.props.__responsive;
+  const deviceProps =
+    responsiveProps &&
+    typeof responsiveProps === "object" &&
+    !Array.isArray(responsiveProps)
+      ? (responsiveProps as Record<string, unknown>)[device]
+      : undefined;
+  const widthMode = node.advanced?.widthMode;
+  const hasWidthMode =
+    Boolean(widthMode) &&
+    typeof widthMode === "object" &&
+    widthMode[device] !== undefined;
+  const visibilityKey = device === "tablet" ? "hideOnTablet" : "hideOnMobile";
+
+  return Boolean(
+    (styleOverrides && Object.keys(styleOverrides).length) ||
+      hasTopLevelStyleOverride ||
+      (deviceProps &&
+        typeof deviceProps === "object" &&
+        !Array.isArray(deviceProps) &&
+        Object.keys(deviceProps).length) ||
+      hasWidthMode ||
+      node.advanced?.[visibilityKey] !== undefined,
+  );
 }
 
 function findParent(
@@ -743,8 +848,10 @@ function backgroundToCss(
           0,
           Math.min(1, background.overlayOpacity || 0),
         );
+        const overlayColor =
+          `color-mix(in srgb, ${background.overlayColor} ${Math.round(opacity * 100)}%, transparent)`;
         layers.unshift(
-          `linear-gradient(rgba(0,0,0,${opacity}), rgba(0,0,0,${opacity}))`,
+          `linear-gradient(${overlayColor}, ${overlayColor})`,
         );
       }
       result.backgroundImage = layers.join(", ");
@@ -1439,24 +1546,32 @@ function ColorControl({
   label,
   value,
   onChange,
+  allowGlobalTokens = true,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  allowGlobalTokens?: boolean;
 }) {
-  const color = colorToParts(value || "#000000");
+  const globalColors = useContext(BuilderGlobalColorsContext);
+  const globalTokenId = value.match(/^var\(--builder-color-([a-zA-Z0-9_-]+)\)$/)?.[1];
+  const resolvedColor =
+    (globalTokenId
+      ? globalColors.find((item) => item.id === globalTokenId)?.value
+      : undefined) || value || "#000000";
+  const color = colorToParts(resolvedColor);
   const [format, setFormat] = useState<ColorFormat>("HEX");
   const [draft, setDraft] = useState(colorDraft(color, "HEX"));
 
   useEffect(() => {
-    setDraft(colorDraft(colorToParts(value || "#000000"), format));
-  }, [value, format]);
+    setDraft(colorDraft(colorToParts(resolvedColor), format));
+  }, [resolvedColor, format]);
 
   const emitRgb = (red: number, green: number, blue: number) => {
     const r = Math.max(0, Math.min(255, Math.round(red)));
     const g = Math.max(0, Math.min(255, Math.round(green)));
     const b = Math.max(0, Math.min(255, Math.round(blue)));
-    const current = colorToParts(value || "#000000");
+    const current = colorToParts(resolvedColor);
     if (current.alpha >= 0.999) {
       onChange(`#${[r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("")}`);
     } else {
@@ -1502,6 +1617,23 @@ function ColorControl({
 
   return (
     <Field label={label}>
+      {allowGlobalTokens && globalColors.length > 0 ? (
+        <select
+          aria-label={`${label} global color`}
+          value={globalTokenId || ""}
+          onChange={(event) => {
+            if (event.target.value) {
+              onChange(`var(--builder-color-${event.target.value})`);
+            }
+          }}
+          style={{ ...CONTROL_STYLE, marginBottom: 8 }}
+        >
+          <option value="">Use global color...</option>
+          {globalColors.map((item) => (
+            <option key={item.id} value={item.id}>{item.name}</option>
+          ))}
+        </select>
+      ) : null}
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 6, flexWrap: "nowrap" }}>
         {(["HEX", "RGB", "HSL"] as const).map((item) => (
           <button
@@ -2114,6 +2246,29 @@ function PreviewNode({
   const [hoveredTab, setHoveredTab] = useState<number | null>(null);
   const [hovered, setHovered] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [countdownNow, setCountdownNow] = useState(0);
+  const [animatedWordIndex, setAnimatedWordIndex] = useState(0);
+  const [flipBoxOpen, setFlipBoxOpen] = useState(false);
+
+  useEffect(() => {
+    if (node.type !== "countdown") return;
+    const timer = window.setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [node.id, node.type, node.props.date]);
+
+  useEffect(() => {
+    if (node.type !== "animated-headline") return;
+    const words = Array.isArray(node.props.animatedText)
+      ? node.props.animatedText.filter((word): word is string => typeof word === "string" && word.length > 0)
+      : [];
+    if (words.length < 2) return;
+    const interval = Math.max(500, Math.min(10000, Number(node.props.interval) || 2400));
+    const timer = window.setInterval(
+      () => setAnimatedWordIndex((index) => (index + 1) % words.length),
+      interval,
+    );
+    return () => window.clearInterval(timer);
+  }, [node.id, node.type, node.props.animatedText, node.props.interval]);
 
   if (
     !node.enabled ||
@@ -2128,6 +2283,8 @@ function PreviewNode({
   const resolvedStyles = resolveBuilderStyles(node.styles, device);
 
   const inlineStyle = getNodeInlineStyle(node, device);
+  const widgetDisplay = (fallback: "flex" | "grid") =>
+    inlineStyle.display === "block" ? fallback : inlineStyle.display || fallback;
 
   if (hovered && resolvedStyles.backgroundHover) {
     Object.assign(inlineStyle, backgroundToCss(resolvedStyles.backgroundHover, device));
@@ -2172,6 +2329,51 @@ function PreviewNode({
         ))}
       </Tag>
     );
+  }
+
+  if (node.type === "alert") {
+    const alertType = String(props.alertType || "info");
+    const alertColors: Record<string, { color: string; background: string; border: string }> = {
+      success: { color: "#166534", background: "#f0fdf4", border: "#86efac" },
+      warning: { color: "#92400e", background: "#fffbeb", border: "#fcd34d" },
+      danger: { color: "#991b1b", background: "#fef2f2", border: "#fca5a5" },
+      info: { color: "#1e40af", background: "#eff6ff", border: "#93c5fd" },
+    };
+    const colors = alertColors[alertType] || alertColors.info;
+    return <div {...commonProps} role="status" style={{ ...inlineStyle, padding: 13, border: `1px solid ${colors.border}`, borderLeftWidth: 4, borderRadius: 5, background: colors.background, color: colors.color }}><strong>{String(props.title || "Alert heading")}</strong><p style={{ margin: "5px 0 0" }}>{String(props.message || "Write your notice here.")}</p>{props.dismissible ? <small style={{ display: "block", marginTop: 7, opacity: .7 }}>Dismissible notice preview</small> : null}</div>;
+  }
+
+  if (node.type === "image-gallery") {
+    const images = Array.isArray(props.images) ? props.images as Array<string | { url?: string; src?: string; alt?: string; caption?: string }> : [];
+    const columns = Math.max(1, Math.min(8, Number(props.columns) || 3));
+    return (
+      <div {...commonProps} style={{ ...inlineStyle, display: "grid", gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: cssLength(props.gap, "10px") }}>
+        {images.length ? images.map((item, index) => {
+          const entry = typeof item === "string" ? { url: item } : item;
+          const src = safeMediaUrl(String(entry.url || entry.src || ""));
+          return (
+            <figure key={`${node.id}-gallery-${index}`} style={{ minWidth: 0, margin: 0 }}>
+              <div style={{ aspectRatio: String(props.imageRatio || "auto") === "auto" ? undefined : String(props.imageRatio), overflow: "hidden", background: "#f1f5f9" }}>
+                {src ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={src} alt={String(entry.alt || "")} style={{ display: "block", width: "100%", height: "100%", minHeight: 65, objectFit: "cover" }} />
+                ) : <div className={styles.previewPlaceholder}>Choose image</div>}
+              </div>
+              {props.caption && entry.caption ? <figcaption style={{ paddingTop: 5, fontSize: 11 }}>{entry.caption}</figcaption> : null}
+            </figure>
+          );
+        }) : <div className={styles.previewPlaceholder} style={{ gridColumn: "1 / -1" }}>Add images in the Content panel</div>}
+      </div>
+    );
+  }
+
+  if (node.type === "menu-anchor") {
+    const anchorId = String(props.anchorId || "section-anchor").replace(/[^a-zA-Z0-9_-]/g, "-");
+    return <div {...commonProps} id={anchorId} style={{ ...inlineStyle, minHeight: 18, outline: "1px dashed #94a3b8", background: "#f8fafc", color: "#64748b", fontSize: 10, padding: 3 }}>⚑ Anchor: #{anchorId}</div>;
+  }
+
+  if (node.type === "read-more") {
+    return <a {...commonProps} href={String(props.url || "#more")} target={props.target === "_blank" ? "_blank" : undefined} rel={props.target === "_blank" ? "noopener noreferrer" : undefined} style={{ ...inlineStyle, display: inlineStyle.display || "inline-flex", color: inlineStyle.color || "#2271b1", textDecoration: "underline", cursor: "pointer" }}>{String(props.text || "Read More")}</a>;
   }
 
   if (node.type === "heading") {
@@ -2359,7 +2561,7 @@ function PreviewNode({
       : typeof props.src === "string" ? props.src : "";
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const sizeCss = cssLength(props.size, "24px");
-    const color = String(props.iconColor || props.color || "#0c2f55");
+    const color = String(inlineStyle.color || props.iconColor || props.color || "#0c2f55");
 
     if (iconImage) {
       return (
@@ -2475,9 +2677,11 @@ function PreviewNode({
     const alignment = String(props.alignment || "inherit");
     const iconGap = cssLength(props.iconGap ?? props.gap ?? inlineStyle.gap, "12px");
     const radius = cssLength(props.shapeRadius, shape === "square" ? "4px" : shape === "rounded" ? "10px" : "999px");
+    const socialWidthMode = getWidthMode(node.advanced?.widthMode, device);
+    const inheritedWidth = alignment === "inherit" && socialWidthMode === "default" ? "fit-content" : inlineStyle.width;
     return (
       <div {...commonProps} style={{ ...inlineStyle, display: "flex", flexDirection: layoutMode === "block" ? "column" : "row", alignItems: alignment === "inherit" ? (layoutMode === "block" ? (inlineStyle.alignItems || "flex-start") : (inlineStyle.alignItems || "center")) : layoutMode === "block" ? (alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start") : (inlineStyle.alignItems || "center"), justifyContent: layoutMode === "block" ? "flex-start" : alignment === "inherit" ? (inlineStyle.justifyContent || "flex-start") : alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start",
-        width: alignment === "inherit" ? inlineStyle.width : inlineStyle.width || "100%", flexWrap: layoutMode === "block" ? "nowrap" : "wrap",
+        width: alignment === "inherit" ? inheritedWidth : inlineStyle.width || "100%", flexWrap: layoutMode === "block" ? "nowrap" : "wrap",
           gap: iconGap, rowGap: iconGap, columnGap: iconGap, }}>
         {icons.map((entry, index) => {
           const name = String(entry.iconName || entry.name || "");
@@ -2581,7 +2785,7 @@ function PreviewNode({
         {...commonProps}
         style={{
           ...inlineStyle,
-          display: inlineStyle.display || "flex",
+            display: widgetDisplay("flex"),
           flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : "column"),
           alignItems: inlineStyle.alignItems || "center",
           justifyContent: inlineStyle.justifyContent || "flex-start",
@@ -2590,11 +2794,11 @@ function PreviewNode({
         }}
       >
         {hasIcon ? (
-          <div style={{ fontSize: iconSizeCss, color: String(props.iconColor || "#3984e8"), flex: "0 0 auto" }}>
+          <div style={{ fontSize: iconSizeCss, color: String(inlineStyle.color || props.iconColor || "#3984e8"), flex: "0 0 auto" }}>
             {iconImage ? (
               <img src={iconImage} alt="" style={{ width: iconSizeCss, height: iconSizeCss, objectFit: "contain" }} />
             ) : Icon ? (
-              <Icon size={40} style={{ width: iconSizeCss, height: iconSizeCss, color: String(props.iconColor || "#3984e8") }} />
+              <Icon size={40} style={{ width: iconSizeCss, height: iconSizeCss, color: "currentColor" }} />
             ) : symbol}
           </div>
         ) : null}
@@ -2630,7 +2834,7 @@ function PreviewNode({
         {...commonProps}
         style={{
           ...inlineStyle,
-          display: inlineStyle.display || "flex",
+          display: widgetDisplay("flex"),
           flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : "column"),
           alignItems: inlineStyle.alignItems || "center",
           justifyContent: inlineStyle.justifyContent || "flex-start",
@@ -2674,7 +2878,7 @@ function PreviewNode({
         action="/search"
         style={{
           ...inlineStyle,
-          display: inlineStyle.display || "flex",
+          display: widgetDisplay("flex"),
           flexDirection: inlineStyle.flexDirection || "row",
           alignItems: inlineStyle.alignItems || "center",
           justifyContent: inlineStyle.justifyContent || "flex-start",
@@ -2723,10 +2927,16 @@ function PreviewNode({
       const mobileMenuStyleMap = props.menuItemStyles && typeof props.menuItemStyles === "object"
         ? props.menuItemStyles as Record<string, Record<string, Record<string, unknown>>>
         : {};
-      const mobileMenuStyleFor = (state: "normal" | "hover" | "active") => ({
-        ...(mobileMenuStyleMap.desktop?.[state] || {}),
-        ...(mobileMenuStyleMap[device]?.[state] || {}),
-      });
+      const mobileSubmenuStyleMap = props.submenuItemStyles && typeof props.submenuItemStyles === "object"
+        ? props.submenuItemStyles as Record<string, Record<string, Record<string, unknown>>>
+        : {};
+      const mobileMenuStyleFor = (state: "normal" | "hover" | "active", depth = 0) => {
+        const styleMap = depth > 0 ? mobileSubmenuStyleMap : mobileMenuStyleMap;
+        return {
+          ...(styleMap.desktop?.[state] || {}),
+          ...(styleMap[device]?.[state] || {}),
+        };
+      };
       const mobilePreviewItems = (entries: unknown[], depth = 0): ReactNode => entries.map((entry, index) => {
           if (!entry || typeof entry !== "object") return null;
           const menuItem = entry as Record<string, unknown>;
@@ -2736,8 +2946,12 @@ function PreviewNode({
           const ItemImage = safeMediaUrl(String(menuItem.iconImage || ""));
           const label = String(menuItem.label || menuItem.title || "Menu item");
           const nestedItems = Array.isArray(menuItem.children) ? menuItem.children : [];
-          const normalStyle = mobileMenuStyleFor("normal");
-          const hoverStyle = mobileMenuStyleFor("hover");
+          const isPreviewActive = depth === 0 && index === 0;
+          const normalStyle = {
+            ...mobileMenuStyleFor("normal", depth),
+            ...(isPreviewActive ? mobileMenuStyleFor("active", depth) : {}),
+          };
+          const hoverStyle = mobileMenuStyleFor("hover", depth);
           const normalGradient = normalStyle.backgroundGradient && typeof normalStyle.backgroundGradient === "object"
             ? normalStyle.backgroundGradient as Record<string, unknown>
             : null;
@@ -2939,6 +3153,9 @@ function PreviewNode({
     const menuItemStyles = props.menuItemStyles && typeof props.menuItemStyles === "object"
       ? props.menuItemStyles as Record<string, Record<string, Record<string, unknown>>>
       : {};
+    const submenuItemStyles = props.submenuItemStyles && typeof props.submenuItemStyles === "object"
+      ? props.submenuItemStyles as Record<string, Record<string, Record<string, unknown>>>
+      : {};
     const desktopMenuStyles = menuItemStyles.desktop || {};
     const selectedMenuStyles = menuItemStyles[device] || {};
     const currentMenuStyles = Object.fromEntries(
@@ -2950,7 +3167,18 @@ function PreviewNode({
         },
       ]),
     ) as Record<string, Record<string, unknown>>;
-    const cssColor = (value: unknown) => typeof value === "string" && /^(#[\da-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent)$/i.test(value) ? value : "";
+    const desktopSubmenuStyles = submenuItemStyles.desktop || {};
+    const selectedSubmenuStyles = submenuItemStyles[device] || {};
+    const currentSubmenuStyles = Object.fromEntries(
+      (["normal", "hover", "active"] as const).map((state) => [
+        state,
+        {
+          ...(desktopSubmenuStyles[state] || {}),
+          ...(selectedSubmenuStyles[state] || {}),
+        },
+      ]),
+    ) as Record<string, Record<string, unknown>>;
+    const cssColor = (value: unknown) => typeof value === "string" && /^(#[\da-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent|var\(--builder-color-[a-zA-Z0-9_-]+\))$/i.test(value) ? value : "";
     const menuSelectorId = node.id.replace(/[^a-zA-Z0-9_-]/g, "_");
     const menuSelector = `[data-builder-node-id="${menuSelectorId}"]`;
     const stateDeclarations = (state: Record<string, unknown> | undefined) => {
@@ -2975,10 +3203,16 @@ function PreviewNode({
     const normalDeclarations = stateDeclarations(currentMenuStyles.normal);
     const hoverDeclarations = stateDeclarations(currentMenuStyles.hover);
     const activeDeclarations = stateDeclarations(currentMenuStyles.active);
+    const submenuNormalDeclarations = stateDeclarations(currentSubmenuStyles.normal);
+    const submenuHoverDeclarations = stateDeclarations(currentSubmenuStyles.hover);
+    const submenuActiveDeclarations = stateDeclarations(currentSubmenuStyles.active);
     const previewMenuCss = [
       normalDeclarations ? `${menuSelector} a{${normalDeclarations}}` : "",
       hoverDeclarations ? `${menuSelector} a:hover{${hoverDeclarations}}` : "",
       activeDeclarations ? `${menuSelector} > ul > li:first-child > a{${activeDeclarations}}` : "",
+      submenuNormalDeclarations ? `${menuSelector} ul ul a{${submenuNormalDeclarations}}` : "",
+      submenuHoverDeclarations ? `${menuSelector} ul ul a:hover{${submenuHoverDeclarations}}` : "",
+      submenuActiveDeclarations ? `${menuSelector} > ul > li > ul > li:first-child > a{${submenuActiveDeclarations}}` : "",
       `${menuSelector} a svg{color:var(--builder-menu-item-icon-color, inherit)}`,
     ].filter(Boolean).join("\n");
 
@@ -3240,20 +3474,19 @@ function PreviewNode({
     );
   }
 
-  if (node.type === "rating") {
-    const maximum = Math.max(
-      1,
-      Math.min(10, Math.round(Number(props.maxRating || 5))),
-    );
-    const rating = Math.min(
-      maximum,
-      Math.max(0, Math.round(Number(props.rating || 0))),
-    );
-
+  if (node.type === "rating" || node.type === "star-rating") {
+    const maximum = Math.max(1, Math.min(10, Math.round(Number(props.maxRating || 5))));
+    const rating = Math.max(0, Math.min(maximum, Number(props.rating || 0)));
+    const starSize = cssLength(props.starSize, "20px");
+    const starColor = String(props.starColor || "#f59e0b");
+    const emptyColor = String(props.emptyColor || "#dbe3ed");
     return (
-      <div {...commonProps}>
-        {"â˜…".repeat(Math.round(rating))}
-        {"â˜†".repeat(maximum - Math.round(rating))}
+      <div {...commonProps} style={{ ...inlineStyle, display: "inline-flex", alignItems: "center", gap: 2, color: starColor, fontSize: starSize, lineHeight: 1 }}>
+        {Array.from({ length: maximum }, (_, index) => {
+          const fill = Math.max(0, Math.min(1, rating - index)) * 100;
+          return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>★</span>;
+        })}
+        {props.showValue ? <small style={{ marginLeft: 6, color: inlineStyle.color || "#64748b", fontSize: 12 }}>{rating.toFixed(1)} / {maximum}</small> : null}
       </div>
     );
   }
@@ -3275,11 +3508,11 @@ function PreviewNode({
       <div
         {...commonProps}
         style={{
-          ...inlineStyle,
           border: "1px solid #e2e8f0",
           borderRadius: 9,
           padding: 20,
           textAlign: "center",
+          ...inlineStyle,
         }}
       >
         <h3>{String(props.title || "Plan")}</h3>
@@ -3380,7 +3613,47 @@ function PreviewNode({
     );
   }
 
-  if (node.type === "image-carousel" || node.type === "media-carousel") {
+  if (
+    node.type === "image-carousel" ||
+    node.type === "media-carousel" ||
+    node.type === "loop-carousel"
+  ) {
+    if (node.type === "loop-carousel") {
+      const itemCount = Math.min(6, Math.max(1, Math.floor(Number(props.count) || 3)));
+      const slidesPerView = Math.min(6, Math.max(1, Number(props.slidesPerView) || 3));
+      return (
+        <div
+          {...commonProps}
+          style={{
+            ...inlineStyle,
+            display: widgetDisplay("flex"),
+            flexDirection: "row",
+            flexWrap: "nowrap",
+            gap: inlineStyle.gap || 12,
+            overflowX: "auto",
+          }}
+        >
+          {Array.from({ length: itemCount }, (_, index) => (
+            <article
+              key={index}
+              style={{
+                boxSizing: "border-box",
+                flex: `0 0 calc((100% - ${(slidesPerView - 1) * 12}px) / ${slidesPerView})`,
+                minWidth: 0,
+                border: "1px solid #e2e8f0",
+                borderRadius: 6,
+                padding: 10,
+              }}
+            >
+              <div style={{ height: 70, marginBottom: 8, background: "#e2e8f0" }} />
+              <strong>Post preview {index + 1}</strong>
+              <p style={{ fontSize: 12 }}>Dynamic post content preview.</p>
+            </article>
+          ))}
+        </div>
+      );
+    }
+
     const rawItems =
       node.type === "image-carousel" ? props.images : props.items;
 
@@ -3395,7 +3668,7 @@ function PreviewNode({
         {...commonProps}
         style={{
           ...inlineStyle,
-          display: inlineStyle.display || "flex",
+          display: widgetDisplay("flex"),
           flexDirection: inlineStyle.flexDirection || "row",
           alignItems: inlineStyle.alignItems || "stretch",
           justifyContent: inlineStyle.justifyContent || "flex-start",
@@ -3430,13 +3703,76 @@ function PreviewNode({
     );
   }
 
-  if (node.type === "posts" || node.type === "loop-grid") {
+  if (
+    node.type === "posts" ||
+    node.type === "loop-grid" ||
+    node.type === "post-tabs"
+  ) {
+    const postCards = Array.from(
+      { length: Math.min(6, Math.max(1, Math.floor(Number(props.count) || 3))) },
+      (_, index) => (
+        <article
+          key={index}
+          style={{
+            border: "1px solid #e2e8f0",
+            borderRadius: 6,
+            overflow: "hidden",
+            padding: 10,
+          }}
+        >
+          <div style={{ height: 70, marginBottom: 8, background: "#e2e8f0" }} />
+          <strong>Post preview {index + 1}</strong>
+          <p style={{ fontSize: 12 }}>Dynamic post content preview.</p>
+        </article>
+      ),
+    );
+
+    if (node.type === "post-tabs") {
+      const tabs = Array.isArray(props.tabs)
+        ? (props.tabs as Array<{ id?: string; title?: string }>)
+        : [];
+      const selectedTab = Math.min(activeTab, Math.max(0, tabs.length - 1));
+      const columns = Math.min(6, Math.max(1, Number(props.columns) || 2));
+      return (
+        <div {...commonProps} style={{ ...inlineStyle, display: "block" }}>
+          <div role="tablist" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+            {tabs.map((tab, index) => (
+              <button
+                key={tab.id || index}
+                type="button"
+                role="tab"
+                aria-selected={selectedTab === index}
+                onClick={() => setActiveTab(index)}
+                style={{
+                  ...BUTTON_STYLE,
+                  background: selectedTab === index ? "#0c2f55" : "#f1f5f9",
+                  color: selectedTab === index ? "#ffffff" : "#334155",
+                }}
+              >
+                {tab.title || `Tab ${index + 1}`}
+              </button>
+            ))}
+          </div>
+          <div
+            role="tabpanel"
+            style={{
+              display: widgetDisplay("grid"),
+              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+              gap: inlineStyle.gap || 12,
+            }}
+          >
+            {postCards}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         {...commonProps}
         style={{
           ...inlineStyle,
-          display: inlineStyle.display || "grid",
+          display: widgetDisplay("grid"),
           gridTemplateColumns: inlineStyle.gridTemplateColumns || `repeat(${Math.max(
             1,
             Number(props.columns || 3),
@@ -3448,33 +3784,210 @@ function PreviewNode({
           gap: inlineStyle.gap || 12,
         }}
       >
-        {Array.from(
-          {
-            length: Math.min(6, Math.max(1, Number(props.count || 3))),
-          },
-          (_, index) => (
-            <article
-              key={index}
-              style={{
-                border: "1px solid #e2e8f0",
-                borderRadius: 6,
-                overflow: "hidden",
-                padding: 10,
-              }}
-            >
-              <div
-                style={{
-                  background: "#e2e8f0",
-                  height: 70,
-                  marginBottom: 8,
-                }}
-              />
-              <strong>Post preview {index + 1}</strong>
-              <p style={{ fontSize: 12 }}>Dynamic post content preview.</p>
-            </article>
-          ),
+        {postCards}
+      </div>
+    );
+  }
+
+  if (node.type === "post-title") {
+    const tag = String(props.htmlTag || "h1");
+    const text = String(props.fallbackText || "Current Post Title");
+    const headingStyle = { ...inlineStyle };
+    switch (tag) {
+      case "h2": return <h2 {...commonProps} style={headingStyle}>{text}</h2>;
+      case "h3": return <h3 {...commonProps} style={headingStyle}>{text}</h3>;
+      case "h4": return <h4 {...commonProps} style={headingStyle}>{text}</h4>;
+      case "h5": return <h5 {...commonProps} style={headingStyle}>{text}</h5>;
+      case "h6": return <h6 {...commonProps} style={headingStyle}>{text}</h6>;
+      default: return <h1 {...commonProps} style={headingStyle}>{text}</h1>;
+    }
+  }
+
+  if (node.type === "post-content" || node.type === "post-excerpt") {
+    return (
+      <div {...commonProps} className={`${styles.previewText} ${advancedClass}`}>
+        {node.type === "post-content"
+          ? "Current post content will appear here."
+          : "Current post excerpt will appear here."}
+      </div>
+    );
+  }
+
+  if (node.type === "post-info") {
+    const info = [
+      props.showDate !== false ? "Post date" : "",
+      props.showAuthor !== false ? "Author" : "",
+      props.showCategories !== false ? "Category" : "",
+      props.showComments ? "0 Comments" : "",
+    ].filter(Boolean);
+    return <div {...commonProps}>{info.join(" · ") || String(props.fallbackText || "Post metadata")}</div>;
+  }
+
+  if (node.type === "author-box") {
+    const imageUrl = props.showImage !== false ? safeMediaUrl(String(props.authorImage || "")) : "";
+    return (
+      <div {...commonProps} style={{ ...inlineStyle, display: "flex", alignItems: "center", gap: 14 }}>
+        {props.showImage !== false ? (
+          imageUrl
+            ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imageUrl} alt="" style={{ width: 64, height: 64, borderRadius: "50%", objectFit: "cover" }} />
+              )
+            : <span aria-hidden="true" style={{ width: 64, height: 64, borderRadius: "50%", background: "#e2e8f0" }} />
+        ) : null}
+        <div>
+          {props.showName !== false ? <strong>{String(props.authorName || "Author")}</strong> : null}
+          {props.authorRole ? <div>{String(props.authorRole)}</div> : null}
+          {props.showBio !== false ? <p>{String(props.authorBio || "Author biography")}</p> : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (node.type === "post-navigation") {
+    return (
+      <nav {...commonProps} style={{ ...inlineStyle, display: "flex", justifyContent: "space-between", gap: 12 }}>
+        {props.showPrevious !== false ? <span>← {String(props.previousText || "Previous Post")}</span> : <span />}
+        {props.showNext !== false ? <span>{String(props.nextText || "Next Post")} →</span> : null}
+      </nav>
+    );
+  }
+
+  if (node.type === "archive-title") {
+    return <h1 {...commonProps}>{String(props.title || "Archive")}</h1>;
+  }
+
+  if (node.type === "archive-description") {
+    return <p {...commonProps}>{String(props.description || "Archive description will appear here.")}</p>;
+  }
+
+  if (node.type === "pagination") {
+    return (
+      <nav {...commonProps} aria-label="Pagination" style={{ ...inlineStyle, display: "flex", alignItems: "center", gap: 8 }}>
+        <button type="button" style={BUTTON_STYLE}>{String(props.previousText || "Previous")}</button>
+        <span aria-current="page">1</span>
+        <button type="button" style={BUTTON_STYLE}>{String(props.nextText || "Next")}</button>
+      </nav>
+    );
+  }
+
+  if (node.type === "flip-box") {
+    const showingBack = hovered || flipBoxOpen;
+    return (
+      <div
+        {...commonProps}
+        onClick={() => setFlipBoxOpen((open) => !open)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") setFlipBoxOpen((open) => !open);
+        }}
+        style={{ ...inlineStyle, minHeight: inlineStyle.minHeight || 180, cursor: "pointer" }}
+      >
+        <strong>{String(showingBack ? props.backTitle || "Back Title" : props.frontTitle || "Front Title")}</strong>
+        <p>{String(showingBack ? props.backDescription || "Back description" : props.frontDescription || "Front description")}</p>
+        {showingBack ? (
+          <span className={styles.previewButton}>{String(props.backButtonText || "Learn More")}</span>
+        ) : (
+          <small>{String(props.flipHint || "Hover or click to flip")}</small>
         )}
       </div>
+    );
+  }
+
+  if (node.type === "countdown") {
+    const targetTime = new Date(String(props.date || "")).getTime();
+    const remaining = countdownNow && Number.isFinite(targetTime)
+      ? Math.max(0, targetTime - countdownNow)
+      : 0;
+    const units = [
+      { key: "showDays", label: "Days", value: Math.floor(remaining / 86400000) },
+      { key: "showHours", label: "Hours", value: Math.floor((remaining / 3600000) % 24) },
+      { key: "showMinutes", label: "Minutes", value: Math.floor((remaining / 60000) % 60) },
+      { key: "showSeconds", label: "Seconds", value: Math.floor((remaining / 1000) % 60) },
+    ].filter((unit) => props[unit.key] !== false);
+    return (
+      <div {...commonProps} style={{ ...inlineStyle, display: "flex", gap: 10, flexWrap: "wrap" }}>
+        {targetTime <= countdownNow && countdownNow !== 0 ? (
+          String(props.expiredText || "The offer has ended.")
+        ) : units.map((unit) => (
+          <div key={unit.key} style={{ minWidth: 60, padding: 10, textAlign: "center", background: "#f1f5f9", borderRadius: 6 }}>
+            <strong style={{ display: "block", fontSize: 22 }}>{String(unit.value).padStart(2, "0")}</strong>
+            <small>{unit.label}</small>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (node.type === "animated-headline") {
+    const words = Array.isArray(props.animatedText)
+      ? props.animatedText.filter((word): word is string => typeof word === "string" && word.length > 0)
+      : [];
+    const word = words.length ? words[animatedWordIndex % words.length] : "Animated text";
+    return (
+      <div {...commonProps}>
+        {String(props.beforeText || "")} <strong>{word}</strong> {String(props.afterText || "")}
+      </div>
+    );
+  }
+
+  if (node.type === "share-buttons") {
+    const networks = Array.isArray(props.networks) ? props.networks : [];
+    const labels: Record<string, string> = {
+      facebook: "Facebook",
+      x: "X",
+      linkedin: "LinkedIn",
+      whatsapp: "WhatsApp",
+      copy: "Copy link",
+    };
+    return (
+      <div {...commonProps} style={{ ...inlineStyle, display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {networks.map((network) => {
+          const name = String(network);
+          return (
+            <span key={name} style={{ ...BUTTON_STYLE, borderRadius: props.shape === "circle" ? "50%" : props.shape === "square" ? 0 : 6 }}>
+              {props.showLabels ? labels[name] || name : (labels[name] || name).slice(0, 1)}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+
+  if (node.type === "price-list") {
+    const items = Array.isArray(props.items)
+      ? (props.items as Array<{ id?: string; title?: string; description?: string; price?: string }>)
+      : [];
+    return (
+      <div {...commonProps}>
+        {items.length ? items.map((item, index) => (
+          <div key={item.id || index} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 0", borderBottom: "1px solid #e2e8f0" }}>
+            <div>
+              <strong>{item.title || `Item ${index + 1}`}</strong>
+              {item.description ? <p style={{ margin: "4px 0 0", color: "#64748b" }}>{item.description}</p> : null}
+            </div>
+            <strong>{item.price || ""}</strong>
+          </div>
+        )) : <div className={styles.previewPlaceholder}>Add price list items in the Content panel</div>}
+      </div>
+    );
+  }
+
+  if (node.type === "login-form") {
+    return (
+      <form {...commonProps} onSubmit={(event) => event.preventDefault()}>
+        <label style={{ display: "block", marginBottom: 12 }}>
+          {String(props.usernameLabel || "Username or Email")}
+          <input type="text" autoComplete="username" style={{ ...CONTROL_STYLE, display: "block", marginTop: 5 }} />
+        </label>
+        <label style={{ display: "block", marginBottom: 12 }}>
+          {String(props.passwordLabel || "Password")}
+          <input type="password" autoComplete="current-password" style={{ ...CONTROL_STYLE, display: "block", marginTop: 5 }} />
+        </label>
+        {props.rememberMe !== false ? <label style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}><input type="checkbox" /> Remember me</label> : null}
+        <button type="submit" style={BUTTON_STYLE}>{String(props.submitText || "Log In")}</button>
+      </form>
     );
   }
 
@@ -3571,10 +4084,12 @@ function DropArea({
   id,
   children,
   className,
+  style,
 }: {
   id: string;
   children: ReactNode;
   className?: string;
+  style?: CSSProperties;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `drop:${id}`,
@@ -3594,6 +4109,7 @@ function DropArea({
         outline: isOver ? "2px dashed #3984e8" : undefined,
         outlineOffset: 3,
         transition: "outline .12s ease",
+        ...style,
       }}
     >
       {children}
@@ -3628,6 +4144,7 @@ function SortableCanvasNode({
     data: { kind: "node", nodeId: node.id, nodeType: node.type },
   });
   const selected = selectedId === node.id;
+  const [layoutHovered, setLayoutHovered] = useState(false);
   const children = node.children || [];
   const isLayout = LAYOUT_TYPES.has(node.type);
   const deviceStyles = resolveBuilderStyles(node.styles, device);
@@ -3644,9 +4161,50 @@ function SortableCanvasNode({
         ? horizontalListSortingStrategy
         : verticalListSortingStrategy;
   const widgetDefinition = BUILDER_WIDGETS.find((item) => item.type === node.type);
+  const previewBackground = resolveBuilderStyles(node.styles, device).background;
+  const backgroundSlides =
+    isLayout && previewBackground?.type === "slideshow"
+      ? previewBackground.slideshow || []
+      : [];
+  const backgroundVideo =
+    isLayout && previewBackground?.type === "video"
+      ? String(previewBackground.videoUrl || "")
+      : "";
+  const hasBackgroundMedia = backgroundSlides.length > 0 || Boolean(backgroundVideo);
+  const containerPreviewStyle = getContainerPreviewStyle(node, device);
+  if (layoutHovered) {
+    if (deviceStyles.backgroundHover) {
+      Object.assign(containerPreviewStyle, backgroundToCss(deviceStyles.backgroundHover, device));
+    }
+    if (deviceStyles.colorHover) {
+      containerPreviewStyle.color = getResponsiveScalar(deviceStyles.colorHover, device);
+    }
+    if (deviceStyles.borderHover?.style && deviceStyles.borderHover.style !== "none") {
+      containerPreviewStyle.borderStyle = deviceStyles.borderHover.style;
+      containerPreviewStyle.borderWidth = deviceStyles.borderHover.width || "1px";
+      containerPreviewStyle.borderColor = getResponsiveScalar(deviceStyles.borderHover.color, device) || "#dbe3ed";
+      containerPreviewStyle.borderRadius = getResponsiveValue(deviceStyles.borderHover.radius, device);
+    }
+    if (deviceStyles.boxShadowHover) containerPreviewStyle.boxShadow = deviceStyles.boxShadowHover;
+    if (deviceStyles.opacityHover !== undefined) containerPreviewStyle.opacity = deviceStyles.opacityHover;
+    if (deviceStyles.transformSettingsHover) {
+      containerPreviewStyle.transform = builderTransformCss(deviceStyles.transformSettingsHover);
+      containerPreviewStyle.transformOrigin = deviceStyles.transformSettingsHover.origin || "center center";
+    }
+  }
+  if (hasBackgroundMedia) {
+    containerPreviewStyle.position = containerPreviewStyle.position || "relative";
+    containerPreviewStyle.isolation = "isolate";
+  }
   const NodeIcon = widgetDefinition
     ? (LucideIcons[widgetDefinition.icon as keyof typeof LucideIcons] as typeof LayoutGrid)
     : LayoutGrid;
+  const toolbarWidth = getCanvasWidthIndicator(node, device, parentNode);
+  const toolbarHeight = getCanvasHeightIndicator(node, device);
+  const toolbarDimensions = [
+    toolbarWidth ? `Width ${toolbarWidth.label}` : "",
+    toolbarHeight ? `Height ${toolbarHeight.label}` : "",
+  ].filter(Boolean);
 
   return (
     <div
@@ -3666,6 +4224,8 @@ function SortableCanvasNode({
         cursor: locked ? "not-allowed" : sortable.isDragging ? "grabbing" : "grab",
         touchAction: "pan-y",
       }}
+      onMouseEnter={() => { if (isLayout) setLayoutHovered(true); }}
+      onMouseLeave={() => { if (isLayout) setLayoutHovered(false); }}
       onClick={(event) => {
         event.stopPropagation();
         if (event.target instanceof Element && event.target.closest("a")) {
@@ -3714,39 +4274,31 @@ function SortableCanvasNode({
           >
             <Move size={13} aria-hidden="true" />
           </button>
-          <span className={styles.canvasDimensionIndicators}>
-            {(() => {
-              const info = getCanvasWidthIndicator(node, device, parentNode);
-              if (!info) return null;
-              const fill = info.percentage !== null
-                ? Math.max(0, Math.min(100, info.percentage))
-                : /^auto\b/i.test(info.label) ? 0 : 100;
-              return (
-                <span className={styles.canvasDimensionBadge} title={`Width: ${info.label}`}>
-                  <strong>W</strong>
-                  <span className={styles.canvasDimensionValue}>{info.label}</span>
-                  <span className={styles.canvasDimensionTrack} aria-hidden="true">
-                    <span style={{ width: `${fill}%` }} />
-                  </span>
+          <span
+            className={styles.layoutToolbarLabel}
+            title={[node.label, ...toolbarDimensions].filter(Boolean).join(" · ")}
+          >
+            {node.label || node.type}
+          </span>
+          <span className={styles.layoutToolbarDimensions} aria-label="Container dimensions">
+            {toolbarWidth ? (
+              <span className={styles.layoutDimensionBadge} title={`Width: ${toolbarWidth.label}`}>
+                <strong>W</strong>
+                <span>{toolbarWidth.label}</span>
+                <span className={styles.layoutDimensionTrack} aria-hidden="true">
+                  <span style={{ width: `${toolbarWidth.percentage ?? 0}%` }} />
                 </span>
-              );
-            })()}
-            {(() => {
-              const info = getCanvasHeightIndicator(node, device);
-              if (!info) return null;
-              const fill = info.percentage !== null
-                ? Math.max(0, Math.min(100, info.percentage))
-                : /^auto\b/i.test(info.label) ? 0 : 100;
-              return (
-                <span className={styles.canvasDimensionBadge} title={`Height: ${info.label}`}>
-                  <strong>H</strong>
-                  <span className={styles.canvasDimensionValue}>{info.label}</span>
-                  <span className={styles.canvasDimensionTrack} aria-hidden="true">
-                    <span style={{ width: `${fill}%` }} />
-                  </span>
+              </span>
+            ) : null}
+            {toolbarHeight ? (
+              <span className={styles.layoutDimensionBadge} title={`Height: ${toolbarHeight.label}`}>
+                <strong>H</strong>
+                <span>{toolbarHeight.label}</span>
+                <span className={styles.layoutDimensionTrack} aria-hidden="true">
+                  <span style={{ width: `${toolbarHeight.percentage ?? 0}%` }} />
                 </span>
-              );
-            })()}
+              </span>
+            ) : null}
           </span>
 
           <span className={styles.nodeToolbarActions}>
@@ -3785,9 +4337,29 @@ function SortableCanvasNode({
       {isLayout ? (
         <div
           className={node.type === "section" ? styles.previewSection : styles.nodePreview}
-          style={getContainerPreviewStyle(node, device)}
+          style={containerPreviewStyle}
         >
-          <DropArea id={node.id} className={styles.nestedDropArea}>
+          {backgroundSlides.length ? (
+            <BuilderBackgroundSlideshow
+              slides={backgroundSlides}
+              duration={previewBackground?.slideshowDuration}
+              transitionDuration={previewBackground?.slideshowTransitionDuration}
+            />
+          ) : null}
+          {backgroundVideo ? (
+            <BuilderBackgroundVideo
+              url={backgroundVideo}
+              start={previewBackground?.videoStart}
+              end={previewBackground?.videoEnd}
+              loop={previewBackground?.videoLoop ?? true}
+              muted={previewBackground?.videoMute ?? true}
+            />
+          ) : null}
+          <DropArea
+            id={node.id}
+            className={styles.nestedDropArea}
+            style={hasBackgroundMedia ? { position: "relative", zIndex: 1 } : undefined}
+          >
             {children.length > 0 ? (
               <SortableContext
                 items={children.map((child) => child.id)}
@@ -4057,6 +4629,9 @@ export default function UniversalBuilder({ target }: Props) {
   const [status, setStatus] = useState<"DRAFT" | "PUBLISHED" | "ARCHIVED">(
     "DRAFT",
   );
+  const [publicViewTarget, setPublicViewTarget] =
+    useState<PublicViewTarget | null>(null);
+  const publicViewKey = `${target.kind}:${target.id || ""}:${target.postTypeSlug || ""}`;
 
   const [settings, setSettings] = useState<Record<string, unknown>>(() =>
     createDefaultSettings(target.kind),
@@ -4076,6 +4651,7 @@ export default function UniversalBuilder({ target }: Props) {
   const [nodeClipboard, setNodeClipboard] = useState<BuilderNode | null>(null);
 
   const [device, setDevice] = useState<BuilderDevice>("desktop");
+  const [previewMode, setPreviewMode] = useState(false);
 
   const [activePanel, setActivePanel] = useState<
     "widgets" | "navigator" | "settings"
@@ -4088,12 +4664,8 @@ export default function UniversalBuilder({ target }: Props) {
   const [inspectorTab, setInspectorTab] = useState<
     "content" | "layout" | "style" | "advanced" | "dynamic"
   >("content");
-  const [imageOpacityState, setImageOpacityState] = useState<"normal" | "hover">("normal");
-  const [backgroundState, setBackgroundState] = useState<"normal" | "hover">("normal");
-  const [textColorState, setTextColorState] = useState<"normal" | "hover">("normal");
-  const [menuItemState, setMenuItemState] = useState<"normal" | "hover" | "active">("normal");
-  const [borderState, setBorderState] = useState<"normal" | "hover">("normal");
-  const [transformState, setTransformState] = useState<"normal" | "hover">("normal");
+  const [visualState, setVisualState] = useState<"normal" | "hover" | "active">("normal");
+  const [menuItemScope, setMenuItemScope] = useState<"main" | "submenu">("main");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -4229,14 +4801,23 @@ export default function UniversalBuilder({ target }: Props) {
     setError("");
 
     try {
-      const response = await fetch(
-        `/api/admin/builder/documents?documentKey=${encodeURIComponent(
-          documentKey,
-        )}`,
-        {
-          cache: "no-store",
-        },
-      );
+      const siteStylesRequest = fetch("/api/admin/builder/global-styles", { cache: "no-store" })
+        .then(async (siteResponse) => {
+          if (!siteResponse.ok) return null;
+          const siteResult = await siteResponse.json();
+          return siteResult?.success && siteResult.globalStyles
+            ? siteResult.globalStyles as BuilderGlobalStyles
+            : null;
+        })
+        .catch(() => null);
+
+      const [response, siteGlobalStyles] = await Promise.all([
+        fetch(
+          `/api/admin/builder/documents?documentKey=${encodeURIComponent(documentKey)}`,
+          { cache: "no-store" },
+        ),
+        siteStylesRequest,
+      ]);
 
       const result = (await response.json()) as DocumentResponse;
 
@@ -4269,7 +4850,7 @@ export default function UniversalBuilder({ target }: Props) {
 
         setSettings(doc.settings || createDefaultSettings(target.kind));
 
-        setGlobalStyles(doc.globalStyles || DEFAULT_GLOBAL_STYLES);
+        setGlobalStyles(mergeSiteGlobalStyles(siteGlobalStyles, doc.globalStyles));
 
         setConditions(
           (doc.conditions || createDefaultConditions()) as Record<
@@ -4294,7 +4875,7 @@ export default function UniversalBuilder({ target }: Props) {
         setHistoryIndex(0);
         setStatus("DRAFT");
         setSettings(createDefaultSettings(target.kind));
-        setGlobalStyles(DEFAULT_GLOBAL_STYLES);
+        setGlobalStyles(mergeSiteGlobalStyles(siteGlobalStyles, null));
         setConditions(createDefaultConditions());
       }
 
@@ -4311,6 +4892,83 @@ export default function UniversalBuilder({ target }: Props) {
   useEffect(() => {
     void loadDocument();
   }, [loadDocument]);
+
+  useEffect(() => {
+    if (
+      !target.id ||
+      (target.kind === "custom" && !target.postTypeSlug) ||
+      (target.kind !== "page" &&
+        target.kind !== "post" &&
+        target.kind !== "custom")
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const key = `${target.kind}:${target.id}:${target.postTypeSlug || ""}`;
+    const endpoint =
+      target.kind === "page"
+        ? "/api/admin/pages"
+        : target.kind === "custom" && target.postTypeSlug
+          ? `/api/admin/posts?type=${encodeURIComponent(target.postTypeSlug)}`
+          : "/api/admin/posts";
+
+    const loadPublicViewTarget = async () => {
+      try {
+        const response = await fetch(endpoint, { cache: "no-store" });
+        const result = (await response.json()) as {
+          success?: boolean;
+          message?: string;
+          pages?: unknown;
+          posts?: unknown;
+        };
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Unable to load public URL.");
+        }
+
+        const records = target.kind === "page" ? result.pages : result.posts;
+        if (!Array.isArray(records)) {
+          throw new Error("The public URL response is invalid.");
+        }
+        const record = records.find(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            "id" in item &&
+            item.id === target.id,
+        );
+        const path =
+          record &&
+          typeof record === "object" &&
+          "permalink" in record &&
+          typeof record.permalink === "string" &&
+          record.permalink.startsWith("/") &&
+          !record.permalink.startsWith("//") &&
+          !record.permalink.includes("\\")
+            ? record.permalink
+            : "";
+        const contentStatus =
+          record &&
+          typeof record === "object" &&
+          "status" in record &&
+          typeof record.status === "string"
+            ? record.status
+            : "";
+
+        if (!cancelled) {
+          setPublicViewTarget({ key, path, status: contentStatus });
+        }
+      } catch (publicUrlError) {
+        console.error("Unable to resolve Builder public URL:", publicUrlError);
+        if (!cancelled) setPublicViewTarget({ key, path: "", status: "" });
+      }
+    };
+
+    void loadPublicViewTarget();
+    return () => {
+      cancelled = true;
+    };
+  }, [target.id, target.kind, target.postTypeSlug]);
 
   useEffect(() => {
     if (target.kind === "header" || target.kind === "footer") {
@@ -5260,6 +5918,87 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
+  const resetSelectedDeviceOverrides = () => {
+    if (!selectedId || device === "desktop") return;
+    const targetDevice = device;
+
+    commitRoot(
+      updateTree(layout.root, selectedId, (node) => {
+        const responsiveStyles = { ...(node.styles.responsive || {}) };
+        delete responsiveStyles[targetDevice];
+        const nextStyles = { ...node.styles };
+        const mutableStyles = nextStyles as Record<string, unknown>;
+        for (const [key, value] of Object.entries(node.styles)) {
+          if (
+            key === "responsive" ||
+            !value ||
+            typeof value !== "object" ||
+            Array.isArray(value) ||
+            !(targetDevice in value)
+          ) {
+            continue;
+          }
+
+          const valueByDevice = { ...(value as Record<string, unknown>) };
+          delete valueByDevice[targetDevice];
+          if (Object.keys(valueByDevice).length) {
+            mutableStyles[key] = valueByDevice;
+          } else {
+            delete mutableStyles[key];
+          }
+        }
+
+        const nextProps = { ...node.props };
+        const storedResponsiveProps = node.props.__responsive;
+        if (
+          storedResponsiveProps &&
+          typeof storedResponsiveProps === "object" &&
+          !Array.isArray(storedResponsiveProps)
+        ) {
+          const responsiveProps = {
+            ...(storedResponsiveProps as Record<string, unknown>),
+          };
+          delete responsiveProps[targetDevice];
+          if (Object.keys(responsiveProps).length) {
+            nextProps.__responsive = responsiveProps;
+          } else {
+            delete nextProps.__responsive;
+          }
+        }
+
+        const advanced = { ...(node.advanced || {}) };
+        const widthMode = advanced.widthMode;
+        if (
+          widthMode &&
+          typeof widthMode === "object" &&
+          !Array.isArray(widthMode)
+        ) {
+          const responsiveWidthMode = { ...widthMode };
+          delete responsiveWidthMode[targetDevice];
+          if (Object.keys(responsiveWidthMode).length) {
+            advanced.widthMode = responsiveWidthMode;
+          } else {
+            delete advanced.widthMode;
+          }
+        }
+        delete advanced[
+          targetDevice === "tablet" ? "hideOnTablet" : "hideOnMobile"
+        ];
+
+        return {
+          ...node,
+          styles: {
+            ...nextStyles,
+            responsive:
+              Object.keys(responsiveStyles).length ? responsiveStyles : undefined,
+          },
+          props: nextProps,
+          advanced: Object.keys(advanced).length ? advanced : undefined,
+        };
+      }),
+    );
+  };
+
   const updateSimpleStyle = (key: keyof BuilderStyle, value: unknown) => {
     if (!selectedId) return;
 
@@ -5528,32 +6267,60 @@ export default function UniversalBuilder({ target }: Props) {
         }
 
         if (mediaTarget === "background") {
+          const current = resolveBuilderStyles(node.styles, device).background || {};
           return {
             ...node,
-            styles: {
-              ...node.styles,
-              background: {
-                ...(node.styles.background || {}),
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              "background",
+              {
+                ...current,
                 type: "image",
                 image: mediaUrl,
                 imageId: item.id,
               },
-            },
+              device,
+            ),
+          };
+        }
+
+        if (mediaTarget === "backgroundSlideshow") {
+          const current = resolveBuilderStyles(node.styles, device).background || {};
+          const slides = Array.isArray(current.slideshow)
+            ? [...current.slideshow]
+            : [];
+          const index = mediaItemIndex ?? slides.length;
+          slides[index] = {
+            id: String(item.id),
+            url: mediaUrl,
+            alt: item.altText || item.originalName || "",
+          };
+          return {
+            ...node,
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              "background",
+              { ...current, type: "slideshow", slideshow: slides },
+              device,
+            ),
           };
         }
 
         if (mediaTarget === "hoverBackground") {
+          const current = resolveBuilderStyles(node.styles, device).backgroundHover || {};
           return {
             ...node,
-            styles: {
-              ...node.styles,
-              backgroundHover: {
-                ...(node.styles.backgroundHover || {}),
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              "backgroundHover",
+              {
+                ...current,
                 type: "image",
                 image: mediaUrl,
                 imageId: item.id,
               },
-            },
+              device,
+            ),
           };
         }
 
@@ -5673,7 +6440,7 @@ export default function UniversalBuilder({ target }: Props) {
         }
 
         if (mediaTarget === "carouselItem" && mediaItemIndex !== null) {
-          const key = node.type === "image-carousel" ? "images" : "items";
+          const key = node.type === "image-carousel" || node.type === "image-gallery" ? "images" : "items";
           const items = Array.isArray(node.props[key]) ? [...(node.props[key] as unknown[])] : [];
           const current = items[mediaItemIndex];
           const entry =
@@ -5704,6 +6471,29 @@ export default function UniversalBuilder({ target }: Props) {
     setImageUploadOpen(false);
     setMediaItemIndex(null);
     setMediaButtonIndex(null);
+  };
+
+  const saveGlobalStylesToSite = async () => {
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/builder/global-styles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ globalStyles }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Unable to save site Global Styles.");
+      }
+      setGlobalStyles(result.globalStyles as BuilderGlobalStyles);
+      setMessage(result.message || "Global Styles saved for the site.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save site Global Styles.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const saveDocument = async (nextStatus: "DRAFT" | "PUBLISHED") => {
@@ -5958,7 +6748,7 @@ export default function UniversalBuilder({ target }: Props) {
 
   const isImageNode =
     selectedNode &&
-    ["image", "site-logo", "featured-image", "image-box", "icon"].includes(
+    ["image", "site-logo", "featured-image", "image-box"].includes(
       selectedNode.type,
     );
 
@@ -5978,6 +6768,66 @@ export default function UniversalBuilder({ target }: Props) {
         font.id === id ? { ...font, family } : font,
       ),
     }));
+  };
+
+  const setGlobalColorName = (id: string, name: string) => {
+    setGlobalStyles((current) => ({
+      ...current,
+      colors: current.colors.map((color) => color.id === id ? { ...color, name } : color),
+    }));
+  };
+
+  const setGlobalFontDetails = (id: string, patch: Partial<BuilderGlobalStyles["fonts"][number]>) => {
+    setGlobalStyles((current) => ({
+      ...current,
+      fonts: current.fonts.map((font) => font.id === id ? { ...font, ...patch } : font),
+    }));
+  };
+
+  const addGlobalColor = () => {
+    setGlobalStyles((current) => {
+      const id = `custom-color-${Date.now().toString(36)}`;
+      return { ...current, colors: [...current.colors, { id, name: "New Color", value: "#3984e8" }] };
+    });
+  };
+
+  const addGlobalFont = () => {
+    setGlobalStyles((current) => {
+      const id = `custom-font-${Date.now().toString(36)}`;
+      return { ...current, fonts: [...current.fonts, { id, name: "New Font", family: "Arial, sans-serif", weight: "400", size: "16px", lineHeight: "1.5" }] };
+    });
+  };
+
+  const replaceGlobalTokenReferences = (value: unknown, variableName: string, replacement: string): unknown => {
+    if (typeof value === "string") {
+      const escapedName = variableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const pattern = new RegExp(`var\\(\\s*${escapedName}\\s*(?:,\\s*[^)]*)?\\)`, "g");
+      return value.replace(pattern, replacement);
+    }
+    if (Array.isArray(value)) return value.map((entry) => replaceGlobalTokenReferences(entry, variableName, replacement));
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, replaceGlobalTokenReferences(entry, variableName, replacement)]));
+    }
+    return value;
+  };
+
+  const deleteGlobalColor = (id: string) => {
+    const token = globalStyles.colors.find((color) => color.id === id);
+    if (!token) return;
+    const nextRoot = layout.root.map((node) => replaceGlobalTokenReferences(node, `--builder-color-${id}`, token.value) as BuilderNode);
+    commitRoot(nextRoot);
+    setGlobalStyles((current) => ({ ...current, colors: current.colors.filter((color) => color.id !== id) }));
+  };
+
+  const deleteGlobalFont = (id: string) => {
+    const token = globalStyles.fonts.find((font) => font.id === id);
+    if (!token) return;
+    let nextRoot = layout.root.map((node) => replaceGlobalTokenReferences(node, `--builder-font-${id}`, token.family) as BuilderNode);
+    if (token.weight) nextRoot = nextRoot.map((node) => replaceGlobalTokenReferences(node, `--builder-font-weight-${id}`, token.weight!) as BuilderNode);
+    if (token.size) nextRoot = nextRoot.map((node) => replaceGlobalTokenReferences(node, `--builder-font-size-${id}`, token.size!) as BuilderNode);
+    if (token.lineHeight) nextRoot = nextRoot.map((node) => replaceGlobalTokenReferences(node, `--builder-font-line-height-${id}`, token.lineHeight!) as BuilderNode);
+    commitRoot(nextRoot);
+    setGlobalStyles((current) => ({ ...current, fonts: current.fonts.filter((font) => font.id !== id) }));
   };
 
   const updateSetting = (key: string, value: unknown) => {
@@ -6202,6 +7052,53 @@ export default function UniversalBuilder({ target }: Props) {
               }))}
               onChange={(value) => updateAdvanced("htmlTag", value)}
             />
+          )}
+
+          {node.type === "alert" && (
+            <>
+              <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
+              <Field label="Message"><textarea rows={4} value={String(node.props.message || "")} onChange={(event) => updateProps("message", event.target.value)} style={CONTROL_STYLE} /></Field>
+              <SelectControl label="Alert Type" value={String(node.props.alertType || "info")} options={[{ label: "Info", value: "info" }, { label: "Success", value: "success" }, { label: "Warning", value: "warning" }, { label: "Danger", value: "danger" }]} onChange={(value) => updateProps("alertType", value)} />
+              <Field label="Dismissible"><input type="checkbox" checked={Boolean(node.props.dismissible)} onChange={(event) => updateProps("dismissible", event.target.checked)} /></Field>
+            </>
+          )}
+
+          {node.type === "image-gallery" && (
+            <ControlGroup title="Gallery Images" defaultOpen>
+              <div style={{ display: "flex", gap: 7, marginBottom: 10 }}>
+                <button type="button" style={{ ...BUTTON_STYLE, flex: 1 }} onClick={() => void openMediaLibrary("carouselItem", Array.isArray(node.props.images) ? node.props.images.length : 0)}><ImageIcon size={14} /> Add from Media Library</button>
+                <button type="button" style={BUTTON_STYLE} onClick={() => updateProps("images", [...(Array.isArray(node.props.images) ? node.props.images : []), { url: "", alt: "", caption: "" }])}><Plus size={14} /> URL</button>
+              </div>
+              {(Array.isArray(node.props.images) ? node.props.images : []).map((raw, index) => {
+                const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : { url: String(raw || "") };
+                return <div key={`${node.id}-gallery-edit-${index}`} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 7, padding: 8, marginBottom: 7, border: "1px solid #e2e8f0", borderRadius: 6 }}>
+                  <div>
+                    <TextControl label={`Image ${index + 1} URL`} value={String(item.url || item.src || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, url: value }; updateProps("images", items); }} />
+                    <TextControl label="Alt Text" value={String(item.alt || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, alt: value }; updateProps("images", items); }} />
+                    <TextControl label="Caption" value={String(item.caption || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, caption: value }; updateProps("images", items); }} />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}><button type="button" style={BUTTON_STYLE} onClick={() => void openMediaLibrary("carouselItem", index)}>Choose</button><button type="button" style={{ ...BUTTON_STYLE, color: "#b91c1c" }} onClick={() => updateProps("images", (node.props.images as unknown[]).filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={13} /></button></div>
+                </div>;
+              })}
+              <TextControl label="Columns" type="number" value={String(node.props.columns || 3)} onChange={(value) => updateProps("columns", Math.max(1, Math.min(8, Number(value) || 1)))} />
+              <UnitControl label="Image Gap" value={String(node.props.gap || "10px")} onChange={(value) => updateProps("gap", value)} allowAuto={false} />
+              <SelectControl label="Image Ratio" value={String(node.props.imageRatio || "auto")} options={[{ label: "Original", value: "auto" }, { label: "Square 1:1", value: "1 / 1" }, { label: "Landscape 4:3", value: "4 / 3" }, { label: "Wide 16:9", value: "16 / 9" }, { label: "Portrait 3:4", value: "3 / 4" }]} onChange={(value) => updateProps("imageRatio", value)} />
+              <SelectControl label="Link To" value={String(node.props.linkTo || "none")} options={[{ label: "None", value: "none" }, { label: "Media File", value: "media" }]} onChange={(value) => updateProps("linkTo", value)} />
+              <Field label="Enable Lightbox"><input type="checkbox" checked={node.props.lightbox !== false} onChange={(event) => updateProps("lightbox", event.target.checked)} /></Field>
+              <Field label="Show Captions"><input type="checkbox" checked={Boolean(node.props.caption)} onChange={(event) => updateProps("caption", event.target.checked)} /></Field>
+            </ControlGroup>
+          )}
+
+          {node.type === "menu-anchor" && (
+            <TextControl label="Anchor ID" value={String(node.props.anchorId || "section-anchor")} onChange={(value) => updateProps("anchorId", value.replace(/[^a-zA-Z0-9_-]/g, "-"))} placeholder="section-anchor" />
+          )}
+
+          {node.type === "read-more" && (
+            <>
+              <TextControl label="Link Text" value={String(node.props.text || "Read More")} onChange={(value) => updateProps("text", value)} />
+              <TextControl label="Link URL" value={String(node.props.url || "#more")} onChange={(value) => updateProps("url", value)} list="builder-link-targets" onFocus={() => void loadLinkSuggestions()} />
+              <SelectControl label="Link Target" value={String(node.props.target || "_self")} options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]} onChange={(value) => updateProps("target", value)} />
+            </>
           )}
 
           {node.type === "heading" && (
@@ -6808,10 +7705,18 @@ export default function UniversalBuilder({ target }: Props) {
             </>
           )}
 
-          {node.type === "rating" && (
+          {(node.type === "rating" || node.type === "star-rating") && (
             <>
-              <TextControl label="Rating" type="number" value={String(node.props.rating ?? 5)} onChange={(value) => updateProps("rating", Number(value))} />
-              <TextControl label="Maximum Rating" type="number" value={String(node.props.maxRating ?? 5)} onChange={(value) => updateProps("maxRating", Number(value))} />
+              <TextControl label="Rating" type="number" value={String(node.props.rating ?? 5)} onChange={(value) => updateProps("rating", Math.max(0, Math.min(Number(node.props.maxRating ?? 5), Number(value) || 0)))} />
+              <TextControl label="Maximum Rating" type="number" value={String(node.props.maxRating ?? 5)} onChange={(value) => updateProps("maxRating", Math.max(1, Math.min(10, Number(value) || 5)))} />
+              {node.type === "star-rating" ? (
+                <>
+                  <UnitControl label="Star Size" value={String(node.props.starSize || "20px")} onChange={(value) => updateProps("starSize", value)} allowAuto={false} />
+                  <ColorControl label="Star Color" value={String(node.props.starColor || "#f59e0b")} onChange={(value) => updateProps("starColor", value)} />
+                  <ColorControl label="Empty Star Color" value={String(node.props.emptyColor || "#dbe3ed")} onChange={(value) => updateProps("emptyColor", value)} />
+                  <Field label="Show Rating Value"><input type="checkbox" checked={Boolean(node.props.showValue)} onChange={(event) => updateProps("showValue", event.target.checked)} /></Field>
+                </>
+              ) : null}
             </>
           )}
 
@@ -7641,26 +8546,17 @@ export default function UniversalBuilder({ target }: Props) {
                             value={String(button.width || "240px")}
                             onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "width", value)}
                           />
+                          {renderVisualStateControl(false)}
                           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                             <ColorControl
-                              label="Button Color"
-                              value={String(button.backgroundColor || "#0c2f55")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "backgroundColor", value)}
+                              label="Button Background"
+                              value={String(visualState === "hover" ? button.hoverBackgroundColor || "#164a7e" : button.backgroundColor || "#0c2f55")}
+                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, visualState === "hover" ? "hoverBackgroundColor" : "backgroundColor", value)}
                             />
                             <ColorControl
-                              label="Text Color"
-                              value={String(button.textColor || "#ffffff")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "textColor", value)}
-                            />
-                            <ColorControl
-                              label="Hover Button Color"
-                              value={String(button.hoverBackgroundColor || "#164a7e")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "hoverBackgroundColor", value)}
-                            />
-                            <ColorControl
-                              label="Hover Text Color"
-                              value={String(button.hoverTextColor || "#ffffff")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "hoverTextColor", value)}
+                              label="Button Text Color"
+                              value={String(visualState === "hover" ? button.hoverTextColor || "#ffffff" : button.textColor || "#ffffff")}
+                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, visualState === "hover" ? "hoverTextColor" : "textColor", value)}
                             />
                           </div>
                           <Field label="Button Icon Image">
@@ -8400,19 +9296,47 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
+  const renderVisualStateControl = (includeActive: boolean) => (
+    <SegmentedControl
+      label="Style State"
+      value={visualState === "active" && !includeActive ? "normal" : visualState}
+      options={[
+        { label: "Normal", value: "normal" },
+        { label: "Hover", value: "hover" },
+        ...(includeActive ? [{ label: "Active", value: "active" }] : []),
+      ]}
+      onChange={(value) => setVisualState(value as "normal" | "hover" | "active")}
+    />
+  );
+
   const renderStylePanel = () => {
     if (!selectedNode) return null;
 
     const node = selectedNode;
     const deviceProps = resolveBuilderProps(node.props, device);
+    const resolvedNodeStyles = resolveBuilderStyles(node.styles, device);
+    const isHoverStyle = visualState === "hover";
+    const isActiveMenuStyle = node.type === "menu" && visualState === "active";
+    const supportsActiveState = node.type === "menu" || node.type === "tabs" || node.type === "post-tabs";
+    const isActiveStyleState = supportsActiveState && visualState === "active";
+    const tabColorKey = visualState === "hover"
+      ? "tabHoverColor"
+      : visualState === "active"
+        ? "tabActiveColor"
+        : "tabNormalColor";
+    const tabBackgroundKey = visualState === "hover"
+      ? "tabHoverBackground"
+      : visualState === "active"
+        ? "tabActiveBackground"
+        : "tabNormalBackground";
     const background =
-      backgroundState === "hover"
-        ? node.styles.backgroundHover || {}
-        : node.styles.background || {};
+      isHoverStyle
+        ? resolvedNodeStyles.backgroundHover || {}
+        : resolvedNodeStyles.background || {};
     const border =
-      borderState === "hover"
-        ? node.styles.borderHover || {}
-        : node.styles.border || {};
+      isHoverStyle
+        ? resolvedNodeStyles.borderHover || {}
+        : resolvedNodeStyles.border || {};
     const updateCurrentBackground = (
       key: keyof BuilderBackground,
       value: unknown,
@@ -8425,21 +9349,22 @@ export default function UniversalBuilder({ target }: Props) {
         updateBackground(
           key,
           { ...currentColor, [device]: value },
-          backgroundState === "hover",
+          isHoverStyle,
         );
         return;
       }
 
-      updateBackground(key, value, backgroundState === "hover");
+      updateBackground(key, value, isHoverStyle);
     };
 
     const gradient = background.gradient || {};
     const currentTextColor = getResponsiveScalar(
-      textColorState === "hover" ? node.styles.colorHover : node.styles.color,
+      isHoverStyle ? resolvedNodeStyles.colorHover : resolvedNodeStyles.color,
       device,
     );
-    const menuStyles = deviceProps.menuItemStyles && typeof deviceProps.menuItemStyles === "object"
-      ? deviceProps.menuItemStyles as Record<string, Record<string, Record<string, unknown>>>
+    const menuStyleKey = menuItemScope === "submenu" ? "submenuItemStyles" : "menuItemStyles";
+    const menuStyles = deviceProps[menuStyleKey] && typeof deviceProps[menuStyleKey] === "object"
+      ? deviceProps[menuStyleKey] as Record<string, Record<string, Record<string, unknown>>>
       : {};
     const rawMenuDevice = menuStyles[device] || {};
     const desktopMenuDevice = menuStyles.desktop || {};
@@ -8452,29 +9377,30 @@ export default function UniversalBuilder({ target }: Props) {
         },
       ]),
     ) as Record<string, Record<string, unknown>>;
-    const activeMenuItemStyle = menuDevice[menuItemState] || {};
+    const activeMenuItemStyle = menuDevice[visualState] || {};
     const updateMenuItemStyle = (key: "color" | "backgroundColor" | "iconColor" | "backgroundGradient", value: unknown) => {
       const next = {
         ...menuStyles,
         [device]: {
           ...rawMenuDevice,
-          [menuItemState]: {
-            ...(rawMenuDevice[menuItemState] || {}),
+          [visualState]: {
+            ...(rawMenuDevice[visualState] || {}),
             [key]: value,
           },
         },
       };
-      updateProps("menuItemStyles", next);
+      updateProps(menuStyleKey, next);
     };
 
     if (isImageNode) {
       const currentOpacity =
-        imageOpacityState === "hover"
+        visualState === "hover"
           ? node.styles.opacityHover
           : node.styles.opacity;
 
       return (
         <>
+          {renderVisualStateControl(false)}
           <ControlGroup title="Image" defaultOpen>
             <SegmentedControl
               label="Alignment"
@@ -8524,17 +9450,6 @@ export default function UniversalBuilder({ target }: Props) {
               ].map((value) => ({ label: value, value }))}
               onChange={(value) => updateResponsiveProp("objectPosition", value)}
             />
-            <SegmentedControl
-              label="Opacity State"
-              value={imageOpacityState}
-              options={[
-                { label: "Normal", value: "normal" },
-                { label: "Hover", value: "hover" },
-              ]}
-              onChange={(value) =>
-                setImageOpacityState(value as "normal" | "hover")
-              }
-            />
             <Field label="Opacity">
               <input
                 type="range"
@@ -8544,7 +9459,7 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(currentOpacity ?? 1)}
                 onChange={(event) =>
                   updateSimpleStyle(
-                    imageOpacityState === "hover" ? "opacityHover" : "opacity",
+                    visualState === "hover" ? "opacityHover" : "opacity",
                     Number(event.target.value),
                   )
                 }
@@ -8587,6 +9502,7 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <>
+        {renderVisualStateControl(supportsActiveState)}
         {node.type === "video" ? (
           <ControlGroup title="Video Player Styling" defaultOpen>
             <SelectControl
@@ -8613,13 +9529,13 @@ export default function UniversalBuilder({ target }: Props) {
           <>
             <ControlGroup title="Navigation Menu Item Colors" defaultOpen>
               <p style={{ color: "#64748b", fontSize: 12, margin: "0 0 8px", lineHeight: 1.5 }}>
-                Select Desktop, Tablet or Mobile in the Builder toolbar. Normal, Hover and Active styles are stored independently for the selected device.
+                Select Desktop, Tablet or Mobile in the Builder toolbar. Main-menu and submenu states are independent for each device.
               </p>
               <SegmentedControl
-                label="Item State"
-                value={menuItemState}
-                options={[{ label: "Normal", value: "normal" }, { label: "Hover", value: "hover" }, { label: "Active", value: "active" }]}
-                onChange={(value) => setMenuItemState(value as "normal" | "hover" | "active")}
+                label="Menu Item Group"
+                value={menuItemScope}
+                options={[{ label: "Main Menu", value: "main" }, { label: "Submenu", value: "submenu" }]}
+                onChange={(value) => setMenuItemScope(value as "main" | "submenu")}
               />
               <ColorControl label="Text Color" value={String(activeMenuItemStyle.color || "#1f2937")} onChange={(value) => updateMenuItemStyle("color", value)} />
               <ColorControl label="Icon Color" value={String(activeMenuItemStyle.iconColor || activeMenuItemStyle.color || "#1f2937")} onChange={(value) => updateMenuItemStyle("iconColor", value)} />
@@ -8684,14 +9600,25 @@ export default function UniversalBuilder({ target }: Props) {
               <ColorControl label="Backdrop / Overlay Color" value={String(deviceProps.mobileOverlayColor || "rgba(15, 23, 42, 0.48)")} onChange={(value) => updateResponsiveProp("mobileOverlayColor", value)} />
             </ControlGroup>
 
-            <ControlGroup title="Mobile Menu Toggle & Icons">
-              <ColorControl label="Toggle Icon â€” Normal" value={String(deviceProps.iconColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("iconColor", value)} />
-              <ColorControl label="Toggle Icon â€” Hover" value={String(deviceProps.toggleHoverIconColor || "#3984e8")} onChange={(value) => updateResponsiveProp("toggleHoverIconColor", value)} />
-              <ColorControl label="Toggle Background â€” Normal" value={String(deviceProps.toggleBackgroundColor || "transparent")} onChange={(value) => updateResponsiveProp("toggleBackgroundColor", value)} />
-              <ColorControl label="Toggle Background â€” Hover" value={String(deviceProps.toggleHoverBackgroundColor || "transparent")} onChange={(value) => updateResponsiveProp("toggleHoverBackgroundColor", value)} />
-              <ColorControl label="Close Icon â€” Normal" value={String(deviceProps.closeIconColor || deviceProps.iconColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("closeIconColor", value)} />
-              <ColorControl label="Close Icon â€” Hover" value={String(deviceProps.closeIconHoverColor || "#3984e8")} onChange={(value) => updateResponsiveProp("closeIconHoverColor", value)} />
-            </ControlGroup>
+            {!isActiveMenuStyle ? (
+              <ControlGroup title="Mobile Menu Toggle & Icons">
+                <ColorControl
+                  label="Toggle Icon Color"
+                  value={String(visualState === "hover" ? deviceProps.toggleHoverIconColor || "#3984e8" : deviceProps.iconColor || "#0c2f55")}
+                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "toggleHoverIconColor" : "iconColor", value)}
+                />
+                <ColorControl
+                  label="Toggle Background Color"
+                  value={String(visualState === "hover" ? deviceProps.toggleHoverBackgroundColor || "transparent" : deviceProps.toggleBackgroundColor || "transparent")}
+                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "toggleHoverBackgroundColor" : "toggleBackgroundColor", value)}
+                />
+                <ColorControl
+                  label="Close Icon Color"
+                  value={String(visualState === "hover" ? deviceProps.closeIconHoverColor || "#3984e8" : deviceProps.closeIconColor || deviceProps.iconColor || "#0c2f55")}
+                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "closeIconHoverColor" : "closeIconColor", value)}
+                />
+              </ControlGroup>
+            ) : null}
           </>
         ) : null}
         {(node.type === "icon" || node.type === "icon-box" || node.type === "social-icons") ? (
@@ -8754,14 +9681,18 @@ export default function UniversalBuilder({ target }: Props) {
               <ColorControl label="Link Color" value={String(deviceProps.linkColor || "#334155")} onChange={(value) => updateResponsiveProp("linkColor", value)} />
             </ControlGroup>
           </>
-        ) : null}        {(node.type === "tabs" || node.type === "post-tabs") ? (
+        ) : null}                {(node.type === "tabs" || node.type === "post-tabs") ? (
           <ControlGroup title="Tabs Styling" defaultOpen>
-            <ColorControl label="Normal Text Color" value={String(deviceProps.tabNormalColor || "#334155")} onChange={(value) => updateResponsiveProp("tabNormalColor", value)} />
-            <ColorControl label="Normal Background" value={String(deviceProps.tabNormalBackground || "#f1f5f9")} onChange={(value) => updateResponsiveProp("tabNormalBackground", value)} />
-            <ColorControl label="Hover Text Color" value={String(deviceProps.tabHoverColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("tabHoverColor", value)} />
-            <ColorControl label="Hover Background" value={String(deviceProps.tabHoverBackground || "#e2e8f0")} onChange={(value) => updateResponsiveProp("tabHoverBackground", value)} />
-            <ColorControl label="Active Text Color" value={String(deviceProps.tabActiveColor || "#ffffff")} onChange={(value) => updateResponsiveProp("tabActiveColor", value)} />
-            <ColorControl label="Active Background" value={String(deviceProps.tabActiveBackground || "#0c2f55")} onChange={(value) => updateResponsiveProp("tabActiveBackground", value)} />
+            <ColorControl
+              label="Tab Text Color"
+              value={String(deviceProps[tabColorKey] || (visualState === "active" ? "#ffffff" : "#334155"))}
+              onChange={(value) => updateResponsiveProp(tabColorKey, value)}
+            />
+            <ColorControl
+              label="Tab Background"
+              value={String(deviceProps[tabBackgroundKey] || (visualState === "active" ? "#0c2f55" : "#f1f5f9"))}
+              onChange={(value) => updateResponsiveProp(tabBackgroundKey, value)}
+            />
             {node.type === "tabs" ? (
               <>
                 <RangeUnitControl label="Tab Gap" value={String(deviceProps.tabGap || "6px")} onChange={(value) => updateResponsiveProp("tabGap", value)} min={0} max={60} />
@@ -8826,33 +9757,18 @@ export default function UniversalBuilder({ target }: Props) {
             <UnitControl label="Box Radius" value={String(deviceProps.boxRadius || "8px")} onChange={(value) => updateResponsiveProp("boxRadius", value)} allowAuto={false} />
           </ControlGroup>
         ) : null}
-        <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
-          <SegmentedControl
-            label="State"
-            value={textColorState}
-            options={[
-              { label: "Normal", value: "normal" },
-              { label: "Hover", value: "hover" },
-            ]}
-            onChange={(value) => setTextColorState(value as "normal" | "hover")}
-          />
-          <ColorControl
-            label="Text Color"
-            value={String(currentTextColor || "#334155")}
-            onChange={(value) => updateResponsiveStyle(textColorState === "hover" ? "colorHover" : "color", value)}
-          />
-        </ControlGroup>
+        {!["menu", "tabs", "post-tabs"].includes(node.type) ? (
+          <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
+            <ColorControl
+              label="Text Color"
+              value={String(currentTextColor || "#334155")}
+              onChange={(value) => updateResponsiveStyle(isHoverStyle ? "colorHover" : "color", value)}
+            />
+          </ControlGroup>
+        ) : null}
 
+        {!isActiveStyleState ? (
         <ControlGroup title="Background">
-          <SegmentedControl
-            label="State"
-            value={backgroundState}
-            options={[
-              { label: "Normal", value: "normal" },
-              { label: "Hover", value: "hover" },
-            ]}
-            onChange={(value) => setBackgroundState(value as "normal" | "hover")}
-          />
           <SelectControl
             label="Background Type"
             value={String(background.type || "classic")}
@@ -8860,7 +9776,12 @@ export default function UniversalBuilder({ target }: Props) {
               { label: "Classic", value: "classic" },
               { label: "Gradient", value: "gradient" },
               { label: "Image", value: "image" },
-              { label: "Video", value: "video" },
+              ...(LAYOUT_TYPES.has(node.type) && !isHoverStyle && !isActiveMenuStyle
+                ? [
+                    { label: "Video", value: "video" },
+                    { label: "Slideshow", value: "slideshow" },
+                  ]
+                : []),
             ]}
             onChange={(value) =>
               updateCurrentBackground("type", value as BuilderBackground["type"])
@@ -8933,7 +9854,7 @@ export default function UniversalBuilder({ target }: Props) {
                   width: "100%",
                   marginBottom: 12,
                 }}
-                onClick={() => void openMediaLibrary(backgroundState === "hover" ? "hoverBackground" : "background")}
+                onClick={() => void openMediaLibrary(isHoverStyle ? "hoverBackground" : "background")}
               >
                 <ImageIcon size={15} />
                 Choose Background Image
@@ -8945,7 +9866,7 @@ export default function UniversalBuilder({ target }: Props) {
                   width: "100%",
                   marginBottom: 12,
                 }}
-                onClick={() => openImageUpload(backgroundState === "hover" ? "hoverBackground" : "background")}
+                onClick={() => openImageUpload(isHoverStyle ? "hoverBackground" : "background")}
               >
                 <Upload size={15} />
                 Upload Background Image
@@ -8970,11 +9891,25 @@ export default function UniversalBuilder({ target }: Props) {
                 <button
                   type="button"
                   style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 12, color: "#b42318" }}
-                  onClick={() => clearBackgroundMedia(backgroundState === "hover", "image", "imageId")}
+                  onClick={() => clearBackgroundMedia(isHoverStyle, "image", "imageId")}
                 >
                   <X size={15} /> Remove Background Image
                 </button>
               ) : null}
+              <ColorControl
+                label="Overlay Color"
+                value={String(background.overlayColor || "#000000")}
+                onChange={(value) => updateCurrentBackground("overlayColor", value)}
+              />
+              <TextControl
+                label="Overlay Opacity (0-1)"
+                type="number"
+                value={String(background.overlayOpacity ?? 0)}
+                onChange={(value) => updateCurrentBackground(
+                  "overlayOpacity",
+                  Math.max(0, Math.min(1, Number(value) || 0)),
+                )}
+              />
 
               <Field label="Overlay Image">
                 {background.overlayImage ? (
@@ -8988,14 +9923,14 @@ export default function UniversalBuilder({ target }: Props) {
                 <button
                   type="button"
                   style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 6 }}
-                  onClick={() => void openMediaLibrary(backgroundState === "hover" ? "hoverBackgroundOverlay" : "backgroundOverlay")}
+                  onClick={() => void openMediaLibrary(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}
                 >
                   <ImageIcon size={15} /> Choose Overlay Image
                 </button>
                 <button
                   type="button"
                   style={{ ...BUTTON_STYLE, width: "100%" }}
-                  onClick={() => openImageUpload(backgroundState === "hover" ? "hoverBackgroundOverlay" : "backgroundOverlay")}
+                  onClick={() => openImageUpload(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}
                 >
                   <Upload size={15} /> Upload Overlay Image
                 </button>
@@ -9003,7 +9938,7 @@ export default function UniversalBuilder({ target }: Props) {
                   <button
                     type="button"
                     style={{ ...BUTTON_STYLE, width: "100%", marginTop: 6, color: "#b42318" }}
-                    onClick={() => clearBackgroundMedia(backgroundState === "hover", "overlayImage", "overlayImageId")}
+                    onClick={() => clearBackgroundMedia(isHoverStyle, "overlayImage", "overlayImageId")}
                   >
                     <X size={15} /> Remove Overlay Image
                   </button>
@@ -9076,6 +10011,103 @@ export default function UniversalBuilder({ target }: Props) {
             </>
           )}
 
+          {background.type === "slideshow" && LAYOUT_TYPES.has(node.type) ? (
+            <>
+              {(background.slideshow || []).map((slide, index) => (
+                <div
+                  key={slide.id || `${slide.url}-${index}`}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "64px minmax(0, 1fr) auto",
+                    gap: 8,
+                    alignItems: "center",
+                    marginBottom: 8,
+                    padding: 7,
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 6,
+                  }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={safeMediaUrl(slide.url)}
+                    alt={slide.alt || ""}
+                    style={{ width: 64, height: 44, objectFit: "cover", borderRadius: 4 }}
+                  />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 11 }}>
+                    {slide.alt || `Slide ${index + 1}`}
+                  </span>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      aria-label={`Move slide ${index + 1} up`}
+                      title="Move up"
+                      disabled={index === 0}
+                      style={BUTTON_STYLE}
+                      onClick={() => {
+                        const slides = [...(background.slideshow || [])];
+                        [slides[index - 1], slides[index]] = [slides[index], slides[index - 1]];
+                        updateCurrentBackground("slideshow", slides);
+                      }}
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move slide ${index + 1} down`}
+                      title="Move down"
+                      disabled={index === (background.slideshow?.length || 0) - 1}
+                      style={BUTTON_STYLE}
+                      onClick={() => {
+                        const slides = [...(background.slideshow || [])];
+                        [slides[index], slides[index + 1]] = [slides[index + 1], slides[index]];
+                        updateCurrentBackground("slideshow", slides);
+                      }}
+                    >
+                      Down
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove slide ${index + 1}`}
+                      title="Remove slide"
+                      style={{ ...BUTTON_STYLE, color: "#b42318" }}
+                      onClick={() => updateCurrentBackground(
+                        "slideshow",
+                        (background.slideshow || []).filter((_, slideIndex) => slideIndex !== index),
+                      )}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <button
+                type="button"
+                style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 10 }}
+                onClick={() => void openMediaLibrary("backgroundSlideshow", background.slideshow?.length || 0)}
+              >
+                <ImageIcon size={15} /> Add Background Slide
+              </button>
+              <TextControl
+                label="Slide Duration (ms)"
+                type="number"
+                value={String(background.slideshowDuration ?? 5000)}
+                onChange={(value) => updateCurrentBackground("slideshowDuration", Math.max(1000, Number(value) || 5000))}
+              />
+              <TextControl
+                label="Fade Duration (ms)"
+                type="number"
+                value={String(background.slideshowTransitionDuration ?? 600)}
+                onChange={(value) => updateCurrentBackground("slideshowTransitionDuration", Math.max(0, Number(value) || 0))}
+              />
+              <SelectControl
+                label="Transition"
+                value={String(background.slideshowTransition || "fade")}
+                options={[{ label: "Fade", value: "fade" }]}
+                onChange={(value) => updateCurrentBackground("slideshowTransition", value)}
+              />
+            </>
+          ) : null}
+
           {background.type === "video" ? (
             <div>
               <TextControl
@@ -9088,19 +10120,73 @@ export default function UniversalBuilder({ target }: Props) {
                 <button
                   type="button"
                   style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 10, color: "#b42318" }}
-                  onClick={() => clearBackgroundMedia(backgroundState === "hover", "videoUrl")}
+                  onClick={() => clearBackgroundMedia(isHoverStyle, "videoUrl")}
                 >
                   <X size={15} /> Remove Background Video
                 </button>
               ) : null}
+              <TextControl
+                label="Start Time (seconds)"
+                type="number"
+                value={String(background.videoStart ?? 0)}
+                onChange={(value) => updateCurrentBackground("videoStart", Math.max(0, Number(value) || 0))}
+              />
+              <TextControl
+                label="End Time (seconds)"
+                type="number"
+                value={String(background.videoEnd ?? 0)}
+                onChange={(value) => updateCurrentBackground("videoEnd", Math.max(0, Number(value) || 0))}
+              />
+              <SelectControl
+                label="Loop Video"
+                value={background.videoLoop === false ? "false" : "true"}
+                options={[{ label: "Yes", value: "true" }, { label: "No", value: "false" }]}
+                onChange={(value) => updateCurrentBackground("videoLoop", value === "true")}
+              />
+              <SelectControl
+                label="Mute Video"
+                value={background.videoMute === false ? "false" : "true"}
+                options={[{ label: "Yes", value: "true" }, { label: "No", value: "false" }]}
+                onChange={(value) => updateCurrentBackground("videoMute", value === "true")}
+              />
             </div>
           ) : null}
         </ControlGroup>
+        ) : null}
 
         <ControlGroup title="Typography">
+          <SelectControl
+            label="Global Font Token"
+            value={
+              resolvedNodeStyles.typography?.fontFamily
+                ?.match(/^var\(--builder-font-([a-zA-Z0-9_-]+)\)$/)?.[1] || ""
+            }
+            options={[
+              { label: "Custom font", value: "" },
+              ...globalStyles.fonts.map((font) => ({
+                label: font.name,
+                value: font.id,
+              })),
+            ]}
+            onChange={(value) => {
+              if (!selectedId) return;
+              const token = globalStyles.fonts.find((font) => font.id === value);
+              const nextTypography: BuilderTypography = {
+                ...(resolvedNodeStyles.typography || {}),
+                fontFamily: token ? `var(--builder-font-${value})` : "",
+                ...(token?.weight ? { fontWeight: `var(--builder-font-weight-${value})` } : {}),
+                ...(token?.size ? { fontSize: { desktop: `var(--builder-font-size-${value})` } } : {}),
+                ...(token?.lineHeight ? { lineHeight: `var(--builder-font-line-height-${value})` } : {}),
+              };
+              commitRoot(updateTree(layout.root, selectedId, (currentNode) => ({
+                ...currentNode,
+                styles: setBuilderStyleForDevice(currentNode.styles, "typography", nextTypography, device),
+              })));
+            }}
+          />
           <TextControl
             label="Google Font Family"
-            value={String(node.styles.typography?.fontFamily || "")}
+            value={String(resolvedNodeStyles.typography?.fontFamily || "")}
             onChange={(value) => updateTypography("fontFamily", value)}
             placeholder="Choose or enter a Google Font"
             list="builder-google-fonts"
@@ -9242,16 +10328,8 @@ export default function UniversalBuilder({ target }: Props) {
           />
         </ControlGroup>
 
+        {!isActiveStyleState ? (
         <ControlGroup title="Border & Shadow">
-          <SegmentedControl
-            label="State"
-            value={borderState}
-            options={[
-              { label: "Normal", value: "normal" },
-              { label: "Hover", value: "hover" },
-            ]}
-            onChange={(value) => setBorderState(value as "normal" | "hover")}
-          />
           <SelectControl
             label="Border Type"
             value={String(border.style || "none")}
@@ -9262,14 +10340,14 @@ export default function UniversalBuilder({ target }: Props) {
               }),
             )}
             onChange={(value) =>
-              updateBorder("style", value as BuilderBorder["style"], borderState === "hover")
+              updateBorder("style", value as BuilderBorder["style"], isHoverStyle)
             }
           />
 
           <UnitControl
             label="Border Width"
             value={String(border.width || "1px")}
-            onChange={(value) => updateBorder("width", value, borderState === "hover")}
+            onChange={(value) => updateBorder("width", value, isHoverStyle)}
             allowAuto={false}
           />
 
@@ -9278,7 +10356,7 @@ export default function UniversalBuilder({ target }: Props) {
             value={String(getResponsiveScalar(border.color, device) || "#dbe3ed")}
             onChange={(value) => {
               const currentColor = typeof border.color === "string" ? { desktop: border.color } : border.color || {};
-              updateBorder("color", { ...currentColor, [device]: value }, borderState === "hover");
+              updateBorder("color", { ...currentColor, [device]: value }, isHoverStyle);
             }}
           />
 
@@ -9291,21 +10369,22 @@ export default function UniversalBuilder({ target }: Props) {
               updateBorder("radius", {
                 ...(border.radius || {}),
                 [device]: value,
-              }, borderState === "hover")
+              }, isHoverStyle)
             }
             allowAuto={false}
           />
 
           <TextControl
             label="Box Shadow"
-            value={String(borderState === "hover" ? node.styles.boxShadowHover || "" : node.styles.boxShadow || "")}
+            value={String(isHoverStyle ? node.styles.boxShadowHover || "" : node.styles.boxShadow || "")}
             onChange={(value) =>
-              updateSimpleStyle(borderState === "hover" ? "boxShadowHover" : "boxShadow", value)
+              updateSimpleStyle(isHoverStyle ? "boxShadowHover" : "boxShadow", value)
             }
             placeholder="0 4px 12px rgba(0,0,0,.12)"
           />
 
         </ControlGroup>
+        ) : null}
       </>
     );
   };
@@ -9315,13 +10394,13 @@ export default function UniversalBuilder({ target }: Props) {
 
     const node = selectedNode;
     const transform =
-      transformState === "hover"
+      visualState === "hover"
         ? node.styles.transformSettingsHover || {}
         : node.styles.transformSettings || {};
     const currentOrder = String(getResponsiveValue(node.styles.order, device) || "");
     const updateTransform = (key: keyof NonNullable<BuilderStyle["transformSettings"]>, value: unknown) =>
       updateSimpleStyle(
-        transformState === "hover" ? "transformSettingsHover" : "transformSettings",
+        visualState === "hover" ? "transformSettingsHover" : "transformSettings",
         {
           ...transform,
           [key]: value,
@@ -9350,6 +10429,7 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <>
+        {renderVisualStateControl(false)}
         <ControlGroup title="Layout" defaultOpen>
           <SpacingControl
             label="Margin"
@@ -9466,15 +10546,6 @@ export default function UniversalBuilder({ target }: Props) {
         </ControlGroup>
 
         <ControlGroup title="Transform">
-          <SegmentedControl
-            label="State"
-            value={transformState}
-            options={[
-              { label: "Normal", value: "normal" },
-              { label: "Hover", value: "hover" },
-            ]}
-            onChange={(value) => setTransformState(value as "normal" | "hover")}
-          />
           {(
             [
               ["rotateZ", "Rotate"],
@@ -9987,15 +11058,16 @@ export default function UniversalBuilder({ target }: Props) {
   }
 
   return (
-    <DndContext
-      sensors={sensors}
+    <BuilderGlobalColorsContext.Provider value={globalStyles.colors}>
+      <DndContext
+        sensors={sensors}
       // BUILDER_NESTED_COLLISION_V4
       collisionDetection={(args) => {
         const pointerHits = pointerWithin(args);
         const collisions = pointerHits.length ? pointerHits : rectIntersection(args);
         if (!collisions.length) return [];
 
-        const layoutTypes = new Set(["section", "container", "row", "column", "grid"]);
+        const layoutTypes = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
         const activeNodeId = String(
           args.active.data.current?.nodeId ?? args.active.id,
         ).replace(/^navigator:/, "");
@@ -10041,13 +11113,16 @@ export default function UniversalBuilder({ target }: Props) {
       }}
       onDragEnd={handleDragEnd}
     >
-      <main
-        className={`${styles.builder} ${
-          target.kind === "header" || target.kind === "footer"
-            ? styles.builderInsideAdmin
-            : ""
-        }`}
-      >
+        <main
+          className={[
+            styles.builder,
+            target.kind === "header" || target.kind === "footer"
+              ? styles.builderInsideAdmin
+              : "",
+            previewMode ? styles.previewMode : "",
+          ].filter(Boolean).join(" ")}
+          style={globalStyleVariables(globalStyles)}
+        >
         <datalist id="builder-google-fonts">
           {GOOGLE_FONT_FAMILIES.map((family) => (
             <option key={family} value={family} />
@@ -10087,6 +11162,8 @@ export default function UniversalBuilder({ target }: Props) {
               type="button"
               className={device === "desktop" ? styles.deviceActive : ""}
               onClick={() => setDevice("desktop")}
+              aria-label="Desktop preview"
+              aria-pressed={device === "desktop"}
               title="Desktop"
             >
               <Monitor size={17} />
@@ -10096,6 +11173,8 @@ export default function UniversalBuilder({ target }: Props) {
               type="button"
               className={device === "tablet" ? styles.deviceActive : ""}
               onClick={() => setDevice("tablet")}
+              aria-label="Tablet preview"
+              aria-pressed={device === "tablet"}
               title="Tablet"
             >
               <Tablet size={17} />
@@ -10105,6 +11184,8 @@ export default function UniversalBuilder({ target }: Props) {
               type="button"
               className={device === "mobile" ? styles.deviceActive : ""}
               onClick={() => setDevice("mobile")}
+              aria-label="Mobile preview"
+              aria-pressed={device === "mobile"}
               title="Mobile"
             >
               <Smartphone size={17} />
@@ -10115,15 +11196,48 @@ export default function UniversalBuilder({ target }: Props) {
             <button
               type="button"
               className={styles.previewButton}
-              onClick={() =>
-                setMessage(
-                  "The canvas is displaying the current builder layout.",
-                )
+              onClick={() => {
+                setMessage("");
+                setPreviewMode((current) => !current);
+              }}
+              aria-pressed={previewMode}
+              title={previewMode ? "Exit canvas preview" : "Canvas preview"}
+            >
+              {previewMode ? <EyeOff size={16} /> : <Eye size={16} />}
+              {previewMode ? "Exit Preview" : "Preview"}
+            </button>
+
+            <button
+              type="button"
+              className={styles.previewButton}
+              disabled={
+                status !== "PUBLISHED" ||
+                publicViewTarget?.key !== publicViewKey ||
+                !publicViewTarget.path ||
+                publicViewTarget.status !== "PUBLISHED"
               }
-              title="Canvas Preview"
+              onClick={() => {
+                if (
+                  status !== "PUBLISHED" ||
+                  publicViewTarget?.key !== publicViewKey ||
+                  !publicViewTarget.path ||
+                  publicViewTarget.status !== "PUBLISHED"
+                ) {
+                  return;
+                }
+                window.open(publicViewTarget.path, "_blank", "noopener,noreferrer");
+              }}
+              aria-label="Open published public view"
+              title={
+                status !== "PUBLISHED"
+                  ? "Publish the builder document before opening the public view"
+                  : publicViewTarget?.status !== "PUBLISHED"
+                    ? "Publish the page or post before opening the public view"
+                    : "Open the published page in a new tab"
+              }
             >
               <Eye size={16} />
-              Preview
+              Public View
             </button>
 
             <button
@@ -10216,6 +11330,15 @@ export default function UniversalBuilder({ target }: Props) {
 
         <div className={styles.workspace}>
           <aside className={styles.leftPanel}>
+            {activePanel === "settings" && selectedNode ? (
+              <div className={styles.inspectorHeader}>
+                <button type="button" onClick={() => setActivePanel("widgets")} aria-label="Back to Elements" title="Back to Elements">
+                  <ArrowLeft size={16} />
+                </button>
+                <div><span>EDIT ELEMENT</span><strong>{selectedNode.label}</strong></div>
+              </div>
+            ) : null}
+            {!(activePanel === "settings" && selectedNode) ? (
             <div className={styles.panelTabs}>
               <button
                 type="button"
@@ -10236,7 +11359,7 @@ export default function UniversalBuilder({ target }: Props) {
                 onClick={() => setActivePanel("navigator")}
               >
                 <Layers size={16} />
-                Navigator
+                Structure
               </button>
 
               <button
@@ -10247,9 +11370,10 @@ export default function UniversalBuilder({ target }: Props) {
                 onClick={() => setActivePanel("settings")}
               >
                 <Settings2 size={16} />
-                Settings
+                Site Settings
               </button>
             </div>
+            ) : null}
 
             {activePanel === "widgets" && (
               <div className={styles.widgetPanel}>
@@ -10331,28 +11455,47 @@ export default function UniversalBuilder({ target }: Props) {
                   <div className={styles.settingsPanel}>
                     <ControlGroup title="Global Colors" defaultOpen>
                       {globalStyles.colors.map((color) => (
-                        <ColorControl
-                          key={color.id}
-                          label={color.name}
-                          value={color.value}
-                          onChange={(value) => setGlobalColor(color.id, value)}
-                        />
+                        <div key={color.id} className={styles.globalTokenRow}>
+                          <Field label="Token Name">
+                            <input value={color.name} onChange={(event) => setGlobalColorName(color.id, event.target.value)} style={CONTROL_STYLE} />
+                          </Field>
+                          <ColorControl
+                            label="Color Value"
+                            value={color.value}
+                            onChange={(value) => setGlobalColor(color.id, value)}
+                            allowGlobalTokens={false}
+                          />
+                          <button type="button" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => deleteGlobalColor(color.id)} aria-label={`Delete ${color.name} global color`}>
+                            <Trash2 size={14} /> Remove Token
+                          </button>
+                        </div>
                       ))}
+                      <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={addGlobalColor}>+ Add Global Color</button>
                     </ControlGroup>
 
                     <ControlGroup title="Global Typography">
                       {globalStyles.fonts.map((font) => (
-                        <Field key={font.id} label={font.name}>
-                          <input
-                            value={font.family}
-                            list="builder-google-fonts"
-                            onChange={(event) =>
-                              setGlobalFont(font.id, event.target.value)
-                            }
-                            style={CONTROL_STYLE}
-                          />
-                        </Field>
+                        <div key={font.id} className={styles.globalTokenRow}>
+                          <Field label="Token Name">
+                            <input value={font.name} onChange={(event) => setGlobalFontDetails(font.id, { name: event.target.value })} style={CONTROL_STYLE} />
+                          </Field>
+                          <Field label="Font Family">
+                            <input
+                              value={font.family}
+                              list="builder-google-fonts"
+                              onChange={(event) => setGlobalFont(font.id, event.target.value)}
+                              style={CONTROL_STYLE}
+                            />
+                          </Field>
+                          <TextControl label="Weight" value={String(font.weight || "400")} onChange={(value) => setGlobalFontDetails(font.id, { weight: value })} />
+                          <UnitControl label="Font Size" value={String(font.size || "16px")} onChange={(value) => setGlobalFontDetails(font.id, { size: value })} allowAuto={false} />
+                          <TextControl label="Line Height" value={String(font.lineHeight || "1.5")} onChange={(value) => setGlobalFontDetails(font.id, { lineHeight: value })} />
+                          <button type="button" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => deleteGlobalFont(font.id)} aria-label={`Delete ${font.name} global font`}>
+                            <Trash2 size={14} /> Remove Token
+                          </button>
+                        </div>
                       ))}
+                      <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={addGlobalFont}>+ Add Global Typography</button>
                     </ControlGroup>
 
                     <ControlGroup title="Theme Defaults">
@@ -10373,6 +11516,15 @@ export default function UniversalBuilder({ target }: Props) {
                         value={String(settings.defaultSectionPadding || "20px")}
                         onChange={(value) => updateSetting("defaultSectionPadding", value)}
                       />
+                    </ControlGroup>
+
+                    <ControlGroup title="Site-wide Design System">
+                      <p className={styles.globalStylesHelp}>Save the current color and font tokens for every page, post, header, footer and template builder.</p>
+                      <button type="button" className={styles.globalStylesSaveButton} onClick={() => void saveGlobalStylesToSite()} disabled={saving}>
+                        {saving ? <Loader2 size={14} className={styles.spin} /> : <Save size={14} />}
+                        Save as Site Global Styles
+                      </button>
+                      <Link href="/admin/builder/global-styles" className={styles.globalStylesManageLink}>Manage Global Design System</Link>
                     </ControlGroup>
                   </div>
                 )}
@@ -10412,7 +11564,7 @@ export default function UniversalBuilder({ target }: Props) {
 
             {activePanel === "navigator" && (
               <div className={styles.navigatorPanel}>
-                <div className={styles.panelHeading}>Navigator / Structure</div>
+                <div className={styles.panelHeading}>Structure</div>
 
                 {layout.root.length === 0 ? (
                   <p className={styles.mutedText}>No elements added yet.</p>
@@ -10482,6 +11634,18 @@ export default function UniversalBuilder({ target }: Props) {
                         </button>
                       ))}
                     </div>
+                    {device !== "desktop" ? (
+                      <button
+                        type="button"
+                        className={styles.deviceOverrideReset}
+                        disabled={!hasResponsiveOverrides(selectedNode, device)}
+                        onClick={resetSelectedDeviceOverrides}
+                        title={`Reset this element's ${device} overrides to Desktop`}
+                      >
+                        <RotateCcw size={13} />
+                        Reset {device} overrides
+                      </button>
+                    ) : null}
                     <div
                       style={{
                         display: "grid",
@@ -11193,8 +12357,9 @@ export default function UniversalBuilder({ target }: Props) {
             </div>
           </div>
         )}
-      </main>
-    </DndContext>
+        </main>
+      </DndContext>
+    </BuilderGlobalColorsContext.Provider>
   );
 }
 // ELEMENTOR INDEPENDENT WIDTHS + PUBLIC LAYOUT V4 START

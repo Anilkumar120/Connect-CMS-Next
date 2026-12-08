@@ -54,10 +54,12 @@ export function createDefaultNode(
   const isGrid = type === "grid";
   const isLayout = [
     "section",
+    "inner-section",
     "container",
     "column",
     "row",
     "grid",
+    "sidebar",
   ].includes(type);
 
   return {
@@ -72,15 +74,9 @@ export function createDefaultNode(
       width: {
         desktop: "100%",
       },
-      display: {
-        desktop: isGrid
-          ? "grid"
-          : isLayout
-            ? "flex"
-            : "block",
-      },
+      display: isGrid ? { desktop: "grid" } : isLayout ? { desktop: "flex" } : undefined,
       direction: {
-        desktop: type === "row" ? "row" : "column",
+        desktop: type === "row" || type === "inner-section" ? "row" : "column",
       },
       justifyContent: {
         desktop: "flex-start",

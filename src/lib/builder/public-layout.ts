@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPostPermalink, getSiteSettings } from "@/lib/site-settings";
 import type { BuilderGlobalStyles, BuilderLayout, BuilderNode } from "@/lib/builder/types";
+import { DEFAULT_GLOBAL_STYLES } from "@/lib/builder/defaults";
 
 export type PublicBuilderDocumentData = {
   layout: BuilderLayout;
@@ -197,19 +198,79 @@ function getMatchScore(documentKey: string, value: unknown, pathname: string, co
   return scores.length ? Math.max(...scores) : null;
 }
 
-function toPublicData(document: { layout: unknown; globalStyles: unknown }): PublicBuilderDocumentData | null {
+const GLOBAL_STYLES_SETTING_KEY = "builder_global_styles_v1";
+
+function parseGlobalStyles(value: unknown): BuilderGlobalStyles | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const colors = Array.isArray(record.colors)
+    ? record.colors.filter((item): item is BuilderGlobalStyles["colors"][number] => Boolean(
+        item && typeof item === "object" && !Array.isArray(item) &&
+        typeof (item as Record<string, unknown>).id === "string" &&
+        typeof (item as Record<string, unknown>).name === "string" &&
+        typeof (item as Record<string, unknown>).value === "string" &&
+        /^[a-zA-Z0-9_-]+$/.test(String((item as Record<string, unknown>).id)) &&
+        /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|[a-zA-Z]{3,20})$/.test(String((item as Record<string, unknown>).value))
+      ))
+    : [];
+  const fonts = Array.isArray(record.fonts)
+    ? record.fonts.filter((item): item is BuilderGlobalStyles["fonts"][number] => Boolean(
+        item && typeof item === "object" && !Array.isArray(item) &&
+        typeof (item as Record<string, unknown>).id === "string" &&
+        typeof (item as Record<string, unknown>).name === "string" &&
+        typeof (item as Record<string, unknown>).family === "string" &&
+        /^[a-zA-Z0-9_-]+$/.test(String((item as Record<string, unknown>).id)) &&
+        !/[;{}<>]/.test(String((item as Record<string, unknown>).family)) &&
+        !/url\s*\(/i.test(String((item as Record<string, unknown>).family))
+      ))
+    : [];
+  return { colors, fonts };
+}
+
+function mergePublicGlobalStyles(
+  siteStyles: BuilderGlobalStyles | null,
+  documentStyles: BuilderGlobalStyles | null,
+): BuilderGlobalStyles {
+  const site = siteStyles || DEFAULT_GLOBAL_STYLES;
+  const document = documentStyles || { colors: [], fonts: [] };
+  const siteColorIds = new Set(site.colors.map((item) => item.id));
+  const siteFontIds = new Set(site.fonts.map((item) => item.id));
+  return {
+    colors: [...site.colors, ...document.colors.filter((item) => !siteColorIds.has(item.id))],
+    fonts: [...site.fonts, ...document.fonts.filter((item) => !siteFontIds.has(item.id))],
+  };
+}
+
+async function getSiteBuilderGlobalStyles(): Promise<BuilderGlobalStyles> {
+  try {
+    const setting = await prisma.siteSetting.findUnique({
+      where: { key: GLOBAL_STYLES_SETTING_KEY },
+      select: { value: true },
+    });
+    return parseGlobalStyles(setting?.value) || DEFAULT_GLOBAL_STYLES;
+  } catch (error) {
+    console.error("Unable to load site Builder Global Styles:", error);
+    return DEFAULT_GLOBAL_STYLES;
+  }
+}
+
+function toPublicData(
+  document: { layout: unknown; globalStyles: unknown },
+  siteStyles: BuilderGlobalStyles | null,
+): PublicBuilderDocumentData | null {
   const layout = getPublicBuilderLayout(document.layout);
   if (!layout || !layout.root.length) return null;
-  const globalStyles = document.globalStyles && typeof document.globalStyles === "object" && !Array.isArray(document.globalStyles)
-    ? document.globalStyles as unknown as BuilderGlobalStyles
-    : null;
-  return { layout, globalStyles };
+  const documentStyles = parseGlobalStyles(document.globalStyles);
+  return { layout, globalStyles: mergePublicGlobalStyles(siteStyles, documentStyles) };
 }
 
 export async function getPublishedBuilderDocument(documentKey: string): Promise<PublicBuilderDocumentData | null> {
   try {
-    const document = await prisma.builderDocument.findFirst({ where: { documentKey, status: "PUBLISHED" }, select: { layout: true, globalStyles: true } });
-    return document ? toPublicData(document) : null;
+    const [document, siteStyles] = await Promise.all([
+      prisma.builderDocument.findFirst({ where: { documentKey, status: "PUBLISHED" }, select: { layout: true, globalStyles: true } }),
+      getSiteBuilderGlobalStyles(),
+    ]);
+    return document ? toPublicData(document, siteStyles) : null;
   } catch (error) {
     console.error(`Unable to load published builder document: ${documentKey}`, error);
     return null;
@@ -219,11 +280,14 @@ export async function getPublishedBuilderDocument(documentKey: string): Promise<
 export async function getPublishedBuilderDocumentForPath(kind: PublicKind, currentPath: string): Promise<PublicBuilderDocumentData | null> {
   const pathname = normalizePath(currentPath);
   try {
-    const documents = await prisma.builderDocument.findMany({
-      where: { kind, status: "PUBLISHED" },
-      select: { documentKey: true, layout: true, globalStyles: true, conditions: true, updatedAt: true },
-      orderBy: { updatedAt: "desc" },
-    });
+    const [documents, siteStyles] = await Promise.all([
+      prisma.builderDocument.findMany({
+        where: { kind, status: "PUBLISHED" },
+        select: { documentKey: true, layout: true, globalStyles: true, conditions: true, updatedAt: true },
+        orderBy: { updatedAt: "desc" },
+      }),
+      getSiteBuilderGlobalStyles(),
+    ]);
     const hasSemanticRules = documents.some((document) => getSemanticRules((document.conditions as ConditionsShape | null)?.rules).length > 0);
     const context = hasSemanticRules ? await buildMatchContext() : {
       pagePaths: new Map<string, string>(),
@@ -240,7 +304,7 @@ export async function getPublishedBuilderDocumentForPath(kind: PublicKind, curre
     }
     candidates.sort((a, b) => b.score - a.score || b.document.updatedAt.getTime() - a.document.updatedAt.getTime());
     for (const candidate of candidates) {
-      const data = toPublicData(candidate.document);
+      const data = toPublicData(candidate.document, siteStyles);
       if (data) return data;
     }
     return null;

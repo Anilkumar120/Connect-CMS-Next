@@ -250,6 +250,34 @@
   font-weight: 700;
 }
 
+.deviceOverrideReset {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0 10px;
+  border: 1px solid #dbe3ed;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #475569;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.deviceOverrideReset:hover:not(:disabled) {
+  border-color: #93b8e8;
+  background: #f1f7ff;
+  color: #174f85;
+}
+
+.deviceOverrideReset:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .widgetGroup {
   margin-bottom: 22px;
 }
@@ -473,6 +501,32 @@
 
 .canvasMobile {
   width: min(390px, 100%);
+}
+
+.previewMode .leftPanel,
+.previewMode .canvasTopbar {
+  display: none;
+}
+
+.previewMode .canvasScroll {
+  padding: 0;
+  background: #ffffff;
+  background-image: none;
+}
+
+.previewMode .canvas {
+  min-height: 100%;
+  box-shadow: none;
+}
+
+.previewMode .nodeToolbar,
+.previewMode .widgetEditButton {
+  display: none !important;
+}
+
+.previewMode .canvasNodeSelected {
+  border-color: transparent;
+  outline: 0;
 }
 
 .canvasElements {
@@ -830,7 +884,7 @@
 @media (max-width: 650px) {
   .topbar {
     flex-wrap: wrap;
-    min-height: 104px;
+    min-height: 0;
     justify-content: center;
     padding: 8px;
   }
@@ -840,11 +894,15 @@
   }
 
   .deviceControls {
-    order: 3;
+    order: 1;
   }
 
   .topbarActions {
+    flex: 1 1 100%;
+    order: 2;
+    flex-wrap: wrap;
     gap: 5px;
+    justify-content: center;
   }
 
   .topbarActions button {
@@ -855,11 +913,20 @@
 
   .workspace {
     position: relative;
+    flex-direction: column;
   }
 
   .leftPanel {
-    width: 215px;
-    min-width: 215px;
+    width: 100%;
+    min-width: 0;
+    max-height: 45%;
+    flex: 0 1 40%;
+    border-right: 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .canvasArea {
+    min-height: 0;
   }
 
   .panelTabs button {
@@ -888,6 +955,11 @@
 
   .canvasHint {
     display: none;
+  }
+
+  .deviceControls button:focus-visible {
+    outline: 2px solid #1764c0;
+    outline-offset: 2px;
   }
 }
 /* Inspector control groups use full-width vertical fields for readability. */
@@ -1209,7 +1281,7 @@
   left: 50%;
   z-index: 80;
   min-width: 0;
-  max-width: min(260px, calc(100vw - 32px));
+  max-width: min(390px, calc(100vw - 24px));
   height: 28px;
   justify-content: center;
   gap: 5px;
@@ -1235,6 +1307,72 @@
   transform: translateX(-50%);
   visibility: visible !important;
   opacity: 1 !important;
+}
+
+.layoutToolbarDimensions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.layoutDimensionBadge {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 3px;
+  min-width: 42px;
+  max-width: 92px;
+  padding: 2px 4px;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 3px;
+  background: rgb(255 255 255 / 13%);
+  color: #fff;
+  font-size: 9px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.layoutDimensionBadge strong {
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.layoutDimensionBadge > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layoutDimensionTrack {
+  grid-column: 1 / -1;
+  display: block;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 24%);
+}
+
+.layoutDimensionTrack > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #fff;
+}
+
+.globalTokenRow {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e8edf3;
+}
+
+.layoutToolbarLabel {
+  max-width: 132px;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  text-overflow: ellipsis;
 }
 
 .layoutToolbarDrag {
@@ -1355,3 +1493,80 @@
   }
 }
 /* ELEMENTOR WIDTH + CANVAS TOOLBAR V2 END */
+
+/* CONNECT ELEMENTOR-STYLE EDITOR SHELL V2
+   The editor keeps the existing document engine and saved layout format, while
+   replacing the old admin look with a compact element panel + canvas workspace. */
+.builder {
+  background: #f0f1f3;
+  color: #202124;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.topbar {
+  min-height: 58px;
+  padding: 0 12px;
+  gap: 12px;
+  background: #202a34;
+  border-bottom: 1px solid #111820;
+  color: #f8fafc;
+}
+.topbarLeft { min-width: 195px; gap: 9px; }
+.backButton { width: 33px; height: 33px; border-color: #46515c; border-radius: 6px; background: #2b3742; color: #f1f5f9; }
+.backButton:hover { background: #374553; }
+.titleInput { color: #f8fafc; background: transparent; }
+.documentStatus { color: #b7c3ce; }
+.deviceControls { padding: 3px; border-color: #46515c; background: #2a3540; }
+.deviceControls button { color: #c4ced7; }
+.deviceControls button:hover,.deviceControls .deviceActive { background: #f8fafc; color: #202a34; }
+.topbarActions { gap: 5px; }
+.topbarActions button { min-height: 33px; padding: 0 9px; border-color: #4a5662; border-radius: 5px; background: #2b3742; color: #f0f4f7; font-size: 11px; }
+.topbarActions button:hover:not(:disabled) { background: #3a4855; filter:none; }
+.topbarActions .saveButton { border-color: #5c6a77; background: transparent; color: #fff; }
+.topbarActions .publishButton { border-color: #2271b1; background: #2271b1; color: #fff; }
+.workspace { background: #f0f1f3; }
+.leftPanel { width: 318px; min-width: 292px; border-right: 1px solid #d8dde2; background: #fff; }
+.panelTabs { min-height: 49px; border-bottom-color: #e2e5e9; }
+.panelTabs button { height: 49px; gap: 5px; color: #737b84; font-size: 11px; }
+.panelTabs button:hover { background: #f7f8f9; color: #1d2327; }
+.panelTabs .panelTabActive { border-bottom-color: #2271b1; color: #2271b1; }
+.widgetPanel,.navigatorPanel,.settingsPanel { padding: 14px 13px 18px; }
+.panelHeading { margin-bottom: 13px; color: #20242a; font-size: 14px; }
+.widgetSearch { height: 36px; margin-bottom: 14px; border-color: #d6dbe0; border-radius: 5px; }
+.widgetSearch:focus-within { border-color: #2271b1; box-shadow: 0 0 0 2px rgb(34 113 177 / 10%); }
+.widgetGrid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.widgetButton { min-height: 75px; gap: 6px; padding: 8px 4px; border-color: #e0e4e8; border-radius: 5px; color: #555e67; font-size: 10px; }
+.widgetButton:hover { border-color: #8bb7db; background: #f4f9fd; color: #1769aa; }
+.widgetIcon { width: 28px; height: 28px; border-radius: 5px; background: #f0f5fa; color: #2271b1; }
+.widgetGroup h3 { margin-bottom: 8px; color: #8b9299; font-size: 10px; letter-spacing: .07em; }
+.canvasArea { background: #f0f1f3; }
+.canvasTopbar { min-height: 42px; padding: 0 13px; border-bottom-color: #dfe3e7; background: #fff; color: #4b5560; }
+.canvasScroll { padding: 24px 22px; background-color: #eef0f2; background-image: radial-gradient(#c8cdd2 .65px,transparent .65px); background-size: 14px 14px; }
+.canvas { min-height: calc(100vh - 125px); box-shadow: 0 2px 12px rgb(20 30 40 / 9%); }
+.navigatorItem,.navigatorItemActive { min-height: 35px; border-radius: 4px; font-size: 11px; }
+.navigatorItemActive { border-color: #b8d4eb; background: #f0f7fc; color: #1769aa; }
+.fieldLabel { color: #4e5964; font-size: 10px; }
+.fieldLabel input:not([type="color"]),.fieldLabel textarea,.fieldLabel select { min-height: 34px; border-color: #d8dde2; border-radius: 4px; font-size: 12px; }
+.inspectorHeader { display:flex; min-height:54px; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid #e4e7ea; background:#fff; }
+.inspectorHeader > button { display:grid; width:30px; height:30px; flex:0 0 auto; place-items:center; border:1px solid #dce1e6; border-radius:5px; background:#fff; color:#56616b; cursor:pointer; }
+.inspectorHeader > button:hover { border-color:#a9c8e2; color:#2271b1; }
+.inspectorHeader > div { display:flex; min-width:0; flex-direction:column; gap:3px; }
+.inspectorHeader span { color:#87909a; font-size:9px; font-weight:800; letter-spacing:.08em; }
+.inspectorHeader strong { overflow:hidden; color:#252a30; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.globalStylesHelp { margin:0 0 10px; color:#747c85; font-size:11px; line-height:1.5; }
+.globalStylesSaveButton { display:flex; width:100%; min-height:35px; align-items:center; justify-content:center; gap:7px; border:1px solid #2271b1; border-radius:5px; background:#2271b1; color:#fff; font:inherit; font-size:11px; font-weight:700; cursor:pointer; }
+.globalStylesSaveButton:disabled { cursor:wait; opacity:.6; }
+.globalStylesManageLink { display:block; margin-top:10px; color:#2271b1; font-size:11px; font-weight:700; text-align:center; text-decoration:none; }
+.globalStylesManageLink:hover { text-decoration:underline; }
+@media(max-width:980px) {
+  .topbar { flex-wrap:wrap; min-height:unset; padding:8px 10px; }
+  .topbarLeft { min-width:unset; flex:1 1 180px; }
+  .deviceControls { order:3; }
+  .topbarActions { flex:1 1 auto; flex-wrap:wrap; }
+  .leftPanel { width:290px; min-width:260px; }
+}
+@media(max-width:720px) {
+  .leftPanel { width:min(86vw,320px); min-width:250px; }
+  .canvasScroll { padding:12px; }
+  .topbarActions button { min-height:31px; padding:0 7px; }
+}
+
