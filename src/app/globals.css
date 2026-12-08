@@ -28,3 +28,62 @@ a {
   color: inherit;
   text-decoration: none;
 }
+
+.builder-text-editor-drop-cap > :first-child::first-letter {
+  float: left;
+  margin-block-start: 0.1em;
+  margin-inline-end: var(--builder-drop-cap-space, 10px);
+  padding: var(--builder-drop-cap-padding, 0);
+  border-style: solid;
+  border-color: var(--builder-drop-cap-primary-color, #3984e8);
+  border-width:
+    var(--builder-drop-cap-border-top, 0)
+    var(--builder-drop-cap-border-right, 0)
+    var(--builder-drop-cap-border-bottom, 0)
+    var(--builder-drop-cap-border-left, 0);
+  border-radius: var(--builder-drop-cap-border-radius, 0);
+  color: var(--builder-drop-cap-primary-color, #3984e8);
+  font-family: var(--builder-drop-cap-font-family, inherit);
+  font-size: var(--builder-drop-cap-font-size, 3.5em);
+  font-style: var(--builder-drop-cap-font-style, normal);
+  font-weight: var(--builder-drop-cap-font-weight, 700);
+  line-height: var(--builder-drop-cap-line-height, 0.8);
+  text-decoration: var(--builder-drop-cap-text-decoration, none);
+  text-shadow: var(--builder-drop-cap-text-shadow, none);
+  text-transform: var(--builder-drop-cap-text-transform, none);
+}
+
+.builder-text-editor-drop-cap[data-builder-drop-cap-view="stacked"] > :first-child::first-letter {
+  background-color: var(--builder-drop-cap-primary-color, #3984e8);
+  color: var(--builder-drop-cap-secondary-color, #ffffff);
+}
+
+.builder-text-editor-drop-cap[data-builder-drop-cap-view="framed"] > :first-child::first-letter {
+  background-color: var(--builder-drop-cap-secondary-color, #ffffff);
+  color: var(--builder-drop-cap-primary-color, #3984e8);
+}
+
+.builder-text-editor p {
+  margin-block-end: var(--builder-text-paragraph-spacing, 16px);
+}
+
+.builder-text-editor a {
+  color: var(--builder-text-link-color, inherit);
+}
+
+.builder-text-editor a:hover {
+  color: var(--builder-text-link-hover-color, var(--builder-text-link-color, inherit));
+}
+
+.builder-text-editor a {
+  transition-duration: var(--builder-text-link-transition-duration, 0s);
+}
+
+.public-builder-alert-dismiss {
+  color: var(--builder-alert-dismiss-color, inherit);
+  transition: color var(--builder-alert-dismiss-transition, 0.2s);
+}
+
+.public-builder-alert-dismiss:hover {
+  color: var(--builder-alert-dismiss-hover-color, var(--builder-alert-dismiss-color, inherit));
+}

@@ -203,7 +203,7 @@ export default function AdminSidebar({
                   "admin-sidebar-menu-group",
                   active ? "active" : "",
                 ].join(" ")}
-                key={item.href}
+                key={item.title}
               >
                 <Link
                   href={item.href}

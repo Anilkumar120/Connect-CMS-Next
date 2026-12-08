@@ -2,6 +2,8 @@ import type {
   BuilderDevice,
   BuilderNode,
   BuilderStyle,
+  BuilderStyleInteraction,
+  BuilderStyleInteractionState,
   BuilderStyleResponsiveOverride,
 } from "@/lib/builder/types";
 
@@ -65,6 +67,30 @@ export function resolveBuilderStyles(
   const { responsive, ...base } = styles;
   if (device === "desktop") return base;
   return mergeDeep(base, responsive?.[device] || {}) as BuilderStyle;
+}
+
+/** Resolve a visual interaction state, including legacy Hover style fields. */
+export function resolveBuilderStyleInteraction(
+  styles: BuilderStyle,
+  state: BuilderStyleInteractionState,
+): BuilderStyleInteraction {
+  const legacyHover: BuilderStyleInteraction =
+    state === "hover"
+      ? {
+          color: styles.colorHover,
+          background: styles.backgroundHover,
+          border: styles.borderHover,
+          opacity: styles.opacityHover,
+          boxShadow: styles.boxShadowHover,
+          transformSettings: styles.transformSettingsHover,
+          filters: styles.hoverFilters,
+        }
+      : {};
+
+  return {
+    ...legacyHover,
+    ...styles.interactionStates?.[state],
+  };
 }
 
 /**

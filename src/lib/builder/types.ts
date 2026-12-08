@@ -248,6 +248,20 @@ export type BuilderTransform = {
   origin?: string;
 };
 
+export type BuilderStyleInteractionState = "hover";
+
+export type BuilderStyleInteraction = {
+  color?: string | ResponsiveValue<string>;
+  background?: BuilderBackground;
+  border?: BuilderBorder;
+  typography?: BuilderTypography;
+  blendMode?: string;
+  opacity?: number;
+  boxShadow?: string;
+  transformSettings?: BuilderTransform;
+  filters?: BuilderFilters;
+};
+
 export type BuilderMask = {
   enabled?: boolean;
   shape?: string;
@@ -342,6 +356,9 @@ export type BuilderStyle = {
 
   filters?: BuilderFilters;
   hoverFilters?: BuilderFilters;
+  interactionStates?: Partial<
+    Record<BuilderStyleInteractionState, BuilderStyleInteraction>
+  >;
 
   motion?: BuilderMotion;
   customCss?: string;

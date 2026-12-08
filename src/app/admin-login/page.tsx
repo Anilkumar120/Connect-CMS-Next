@@ -3,6 +3,33 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+type ApiResponse = {
+  success?: boolean;
+  message?: string;
+};
+
+async function readApiResponse(response: Response): Promise<ApiResponse> {
+  const contentType = response.headers.get("content-type") || "";
+
+  if (!contentType.includes("application/json")) {
+    throw new Error(
+      `The server returned an unexpected response (${response.status}).`
+    );
+  }
+
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(
+        `The server returned invalid JSON (${response.status}).`
+      );
+    }
+
+    throw error;
+  }
+}
+
 export default function AdminLoginPage() {
   const router = useRouter();
 
@@ -31,7 +58,7 @@ export default function AdminLoginPage() {
         body: JSON.stringify({ identifier, password }),
       });
 
-      const result = await response.json();
+      const result = await readApiResponse(response);
 
       if (!response.ok) {
         setMessage(result.message || "Login failed.");
@@ -40,8 +67,12 @@ export default function AdminLoginPage() {
 
       router.replace("/admin");
       router.refresh();
-    } catch {
-      setMessage("Unable to connect to the server.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to connect to the server."
+      );
     } finally {
       setLoading(false);
     }
@@ -57,15 +88,19 @@ export default function AdminLoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ identifier, channel: recoveryChannel }),
       });
-      const result = await response.json();
+      const result = await readApiResponse(response);
       if (!response.ok) {
         setMessage(result.message || "Unable to send a reset code.");
         return;
       }
       setRecoveryRequested(true);
       setMessage(result.message || "If an active account matches those details, a reset code has been sent.");
-    } catch {
-      setMessage("Unable to connect to the server.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to connect to the server."
+      );
     } finally {
       setLoading(false);
     }
@@ -90,7 +125,7 @@ export default function AdminLoginPage() {
           newPassword,
         }),
       });
-      const result = await response.json();
+      const result = await readApiResponse(response);
       if (!response.ok) {
         setMessage(result.message || "Unable to reset your password.");
         return;
@@ -101,8 +136,12 @@ export default function AdminLoginPage() {
       setPassword("");
       setNewPassword("");
       setConfirmPassword("");
-    } catch {
-      setMessage("Unable to connect to the server.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to connect to the server."
+      );
     } finally {
       setLoading(false);
     }

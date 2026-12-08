@@ -1,18 +1,25 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
+
 import sanitizeHtml from "sanitize-html";
 import Link from "next/link";
 import type {
   BuilderGlobalStyles,
   BuilderLayout,
+  BuilderDynamicSource,
   BuilderNode,
   BuilderStyle,
 } from "@/lib/builder/types";
+import {
+  getBuilderAlertColors,
+  getBuilderProgressColor,
+} from "@/lib/builder/widgets";
 import {
   builderSpacingCss,
   combineBuilderSpacing,
 } from "@/lib/builder/spacing";
 import {
   getResponsiveBuilderPropOverrides,
+  resolveBuilderStyleInteraction,
   resolveBuilderProps,
   resolveBuilderStyles,
 } from "@/lib/builder/responsive";
@@ -22,6 +29,7 @@ import PublicNavigationMenu, {
 import BuilderBackgroundSlideshow from "./BuilderBackgroundSlideshow";
 import BuilderBackgroundVideo from "./BuilderBackgroundVideo";
 import PublicBuilderAlert from "./PublicBuilderAlert";
+import BuilderDivider from "./BuilderDivider";
 import PublicBuilderImageGallery from "./PublicBuilderImageGallery";
 import BuilderVideoPlayer from "./BuilderVideoPlayer";
 import BuilderDynamicLink from "./BuilderDynamicLink";
@@ -36,6 +44,31 @@ import PublicAnimatedHeadline from "./PublicAnimatedHeadline";
 import PublicShareButtons from "./PublicShareButtons";
 import PublicBuilderLoginForm from "./PublicBuilderLoginForm";
 import PublicPostNavigation from "./PublicPostNavigation";
+import PublicBuilderCounter from "./PublicBuilderCounter";
+
+type BuilderTextInlineStyle = CSSProperties & {
+  "--builder-text-paragraph-spacing"?: string;
+  "--builder-text-link-color"?: string;
+  "--builder-text-link-hover-color"?: string;
+  "--builder-text-link-transition-duration"?: string;
+  "--builder-drop-cap-primary-color"?: string;
+  "--builder-drop-cap-secondary-color"?: string;
+  "--builder-drop-cap-padding"?: string;
+  "--builder-drop-cap-space"?: string;
+  "--builder-drop-cap-border-radius"?: string;
+  "--builder-drop-cap-border-top"?: string;
+  "--builder-drop-cap-border-right"?: string;
+  "--builder-drop-cap-border-bottom"?: string;
+  "--builder-drop-cap-border-left"?: string;
+  "--builder-drop-cap-text-shadow"?: string;
+  "--builder-drop-cap-font-family"?: string;
+  "--builder-drop-cap-font-size"?: string;
+  "--builder-drop-cap-font-weight"?: string;
+  "--builder-drop-cap-font-style"?: string;
+  "--builder-drop-cap-line-height"?: string;
+  "--builder-drop-cap-text-transform"?: string;
+  "--builder-drop-cap-text-decoration"?: string;
+};
 
 const imageUrl = (value: unknown) => safeUrl(value, true);
 
@@ -364,22 +397,16 @@ function nodeStyle(node: BuilderNode): CSSProperties {
     Object.keys(value).forEach((key) => keys.add(key));
   }
   for (const device of devices) {
-    const hoverStyles = resolveBuilderStyles(node.styles, device);
-    if (hoverStyles.colorHover !== undefined) keys.add("color");
-    if (hoverStyles.backgroundHover) {
-      Object.keys(backgroundStyle(hoverStyles.backgroundHover, device)).forEach((key) => keys.add(key));
-    }
-    if (hoverStyles.borderHover) {
-      keys.add("borderStyle");
-      keys.add("borderWidth");
-      keys.add("borderColor");
-      keys.add("borderRadius");
-    }
-    if (hoverStyles.boxShadowHover !== undefined) keys.add("boxShadow");
-    if (hoverStyles.opacityHover !== undefined) keys.add("opacity");
-    if (hoverStyles.transformSettingsHover) {
-      keys.add("transform");
-      keys.add("transformOrigin");
+    const resolvedStyles = resolveBuilderStyles(node.styles, device);
+    for (const state of ["hover"] as const) {
+      const interaction = resolveBuilderStyleInteraction(resolvedStyles, state);
+      const interactionNode = {
+        ...node,
+        styles: { ...resolvedStyles, ...interaction },
+      };
+      Object.keys(nodeStyleForDevice(interactionNode, device)).forEach((key) =>
+        keys.add(key),
+      );
     }
   }
 
@@ -675,40 +702,6 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
       if (hidden) add(root, "display", "none");
       else if (node.advanced?.hideOnDesktop) add(root, "display", layoutTypes.has(node.type) ? "block" : (rawNodeStyle.display as string) || "block");
 
-      const hoverDeclarations = new Map<string, string>();
-      const hoverColor = responsive(style.colorHover, device);
-      if (hoverColor !== undefined) add(hoverDeclarations, "--builder-style-color", hoverColor);
-      if (style.backgroundHover) {
-        const hoverBackground = backgroundStyle(style.backgroundHover, device);
-        for (const [property, value] of Object.entries(hoverBackground)) {
-          add(hoverDeclarations, `--builder-style-${cssPropertyName(property)}`, value);
-        }
-      }
-      if (style.borderHover) {
-        add(hoverDeclarations, "--builder-style-border-color", responsive(style.borderHover.color, device));
-        add(hoverDeclarations, "--builder-style-border-width", responsive(style.borderHover.width, device));
-        add(hoverDeclarations, "--builder-style-border-radius", responsive(style.borderHover.radius, device));
-        add(hoverDeclarations, "--builder-style-border-style", style.borderHover.style);
-      }
-      if (style.boxShadowHover !== undefined) add(hoverDeclarations, "--builder-style-box-shadow", style.boxShadowHover);
-      if (style.opacityHover !== undefined) add(hoverDeclarations, "--builder-style-opacity", style.opacityHover);
-      if (style.transformSettingsHover) {
-        const hoverTransform = style.transformSettingsHover;
-        const hoverTransformCss = [
-          `rotateX(${hoverTransform.rotateX || 0}deg)`,
-          `rotateY(${hoverTransform.rotateY || 0}deg)`,
-          `rotateZ(${hoverTransform.rotateZ || 0}deg)`,
-          `scale(${hoverTransform.scaleX ?? 1}, ${hoverTransform.scaleY ?? 1})`,
-          `translate(${hoverTransform.translateX || "0"}, ${hoverTransform.translateY || "0"})`,
-          `skew(${hoverTransform.skewX || 0}deg, ${hoverTransform.skewY || 0}deg)`,
-        ].join(" ");
-        add(hoverDeclarations, "--builder-style-transform", hoverTransformCss);
-        if (hoverTransform.origin) {
-          add(hoverDeclarations, "--builder-style-transform-origin", hoverTransform.origin);
-        }
-      }
-      // BUILDER_HOVER_TRANSFORM_V4
-
       const selectorRules: string[] = [];
       if (root.size) {
         selectorRules.push(`${selector}{${[...root.entries()].map(([key, value]) => `${key.startsWith("--") ? key : `--builder-style-${key}`}:${value}`).join(";")}}`);
@@ -716,34 +709,105 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
       if (layout.size) {
         selectorRules.push(`${childrenSelector}{${[...layout.entries()].map(([key, value]) => `--builder-layout-${key}:${value}`).join(";")}}`);
       }
-      if (hoverDeclarations.size) {
+      for (const state of ["hover"] as const) {
+        const interaction = resolveBuilderStyleInteraction(style, state);
+        const declarations = new Map<string, string>();
+        const addStyleVariable = (property: string, value: unknown) =>
+          add(declarations, `--builder-style-${cssPropertyName(property)}`, value);
+        const interactionColor = responsive(interaction.color, device);
+        if (interactionColor !== undefined) {
+          addStyleVariable("color", interactionColor);
+        }
+
+        if (interaction.background) {
+          const interactionBackground = backgroundStyle(interaction.background, device);
+          for (const [property, value] of Object.entries(interactionBackground)) {
+            addStyleVariable(property, value);
+          }
+        }
+
+        const interactionBorder = interaction.border;
+        if (interactionBorder) {
+          if (interactionBorder.style !== undefined) {
+            addStyleVariable("borderStyle", interactionBorder.style);
+          }
+          if (interactionBorder.width !== undefined) {
+            addStyleVariable("borderWidth", interactionBorder.width);
+          }
+          if (interactionBorder.color !== undefined) {
+            addStyleVariable("borderColor", responsive(interactionBorder.color, device));
+          }
+          if (interactionBorder.radius !== undefined) {
+            addStyleVariable("borderRadius", responsive(interactionBorder.radius, device));
+          }
+        }
+
+        if (interaction.typography) {
+          const typography = interaction.typography;
+          addStyleVariable("fontFamily", typography.fontFamily);
+          addStyleVariable("fontSize", responsive(typography.fontSize, device));
+          addStyleVariable("fontWeight", typography.fontWeight);
+          addStyleVariable("lineHeight", typography.lineHeight);
+          addStyleVariable("letterSpacing", typography.letterSpacing);
+          addStyleVariable("wordSpacing", typography.wordSpacing);
+          addStyleVariable("fontStyle", typography.fontStyle);
+          addStyleVariable("textTransform", typography.textTransform);
+          addStyleVariable("textDecoration", typography.textDecoration);
+          addStyleVariable("textAlign", responsive(typography.textAlign, device));
+          addStyleVariable("textShadow", typography.textShadow);
+          addStyleVariable("WebkitTextStroke", typography.textStroke);
+        }
+
+        if (interaction.blendMode !== undefined) {
+          addStyleVariable("mixBlendMode", interaction.blendMode);
+        }
+        if (interaction.boxShadow !== undefined) {
+          addStyleVariable("boxShadow", interaction.boxShadow);
+        }
+        if (interaction.opacity !== undefined) {
+          addStyleVariable("opacity", interaction.opacity);
+        }
+        if (interaction.transformSettings) {
+          addStyleVariable("transform", transformCss(interaction.transformSettings));
+          addStyleVariable("transformOrigin", interaction.transformSettings.origin);
+        }
+        if (interaction.filters) {
+          const filters = interaction.filters;
+          const filterValue = [
+            filters.blur ? `blur(${filters.blur}px)` : "",
+            filters.brightness !== undefined ? `brightness(${filters.brightness}%)` : "",
+            filters.contrast !== undefined ? `contrast(${filters.contrast}%)` : "",
+            filters.saturation !== undefined ? `saturate(${filters.saturation}%)` : "",
+            filters.hue ? `hue-rotate(${filters.hue}deg)` : "",
+            filters.grayscale ? `grayscale(${filters.grayscale}%)` : "",
+            filters.sepia ? `sepia(${filters.sepia}%)` : "",
+            filters.invert ? `invert(${filters.invert}%)` : "",
+          ].filter(Boolean).join(" ");
+          if (filterValue) addStyleVariable("filter", filterValue);
+        }
+
+        if (!declarations.size) continue;
+
         if (node.type === "icon-list") {
-          /* ICON LIST HOVER ISOLATION START */
-          // Icon List is a repeater: hovering its wrapper must not place every
-          // list item in the hover state. Apply the saved widget hover styles
-          // to only the direct LI under the pointer.
-          const itemHoverDeclarations = [...hoverDeclarations.entries()].map(
+          const itemSelector = `${selector} > li:hover`;
+          const itemDeclarations = [...declarations.entries()].map(
             ([property, value]) => {
               const cssProperty = property.replace(/^--builder-style-/, "");
               return `${cssProperty}:${value}${cssProperty === "color" ? " !important" : ""}`;
             },
           );
-          const hoveredItemSelector = `${selector} > li:hover`;
-          const hoveredItemDescendantSelector = `${hoveredItemSelector} *`;
-          const itemHoverColor = hoverDeclarations.get("--builder-style-color");
-          const itemHoverRule = itemHoverDeclarations.length
-            ? `${hoveredItemSelector}{${itemHoverDeclarations.join(";")}}`
+          const itemColor = declarations.get("--builder-style-color");
+          const itemRule = `${itemSelector}{${itemDeclarations.join(";")}}`;
+          const descendantRule = itemColor
+            ? `${itemSelector} *{color:${itemColor} !important}`
             : "";
-          // Links and icon components may carry normal inline colors. An
-          // item-scoped important color rule overrides them only while that
-          // particular LI is hovered; adjacent LI elements remain unchanged.
-          const itemDescendantColorRule = itemHoverColor
-            ? `${hoveredItemDescendantSelector}{color:${itemHoverColor} !important}`
-            : "";
-          selectorRules.push(`${itemHoverRule}${itemDescendantColorRule}`);
-          /* ICON LIST HOVER ISOLATION END */
+          selectorRules.push(`${itemRule}${descendantRule}`);
         } else {
-          selectorRules.push(`${selector}:hover{${[...hoverDeclarations.entries()].map(([key, value]) => `${key}:${value}`).join(";")}}`);
+          selectorRules.push(
+            `${selector}:hover{${[...declarations.entries()]
+              .map(([key, value]) => `${key}:${value}`)
+              .join(";")}}`,
+          );
         }
       }
 
@@ -862,6 +926,50 @@ export type PublicBuilderPostContext = {
   categories?: Array<{ name: string; slug: string }>;
 };
 
+const builderDynamicSources = new Set<string>([
+  "current.title",
+  "current.slug",
+  "current.url",
+  "current.description",
+  "current.excerpt",
+  "current.content",
+  "current.featuredImage",
+  "current.publishedAt",
+  "current.authorName",
+  "current.authorBio",
+  "current.categories",
+  "custom.field",
+]);
+
+function isBuilderDynamicSource(
+  source: string,
+): source is BuilderDynamicSource {
+  return builderDynamicSources.has(source);
+}
+
+function resolveDynamicSource(
+  source: BuilderDynamicSource,
+  fieldName: string | undefined,
+  context?: PublicBuilderPostContext,
+): unknown {
+  if (!context) return undefined;
+
+  switch (source) {
+    case "current.title": return context.title;
+    case "current.slug": return context.slug;
+    case "current.url": return context.url;
+    case "current.description": return context.description;
+    case "current.excerpt": return context.excerpt;
+    case "current.content": return context.contentHtml;
+    case "current.featuredImage": return context.featuredImage;
+    case "current.publishedAt": return context.publishedAt instanceof Date ? context.publishedAt.toISOString() : context.publishedAt;
+    case "current.authorName": return context.authorName;
+    case "current.authorBio": return context.authorBio;
+    case "current.categories": return context.categories?.map((item) => item.name).filter(Boolean).join(", ");
+    case "custom.field": return fieldName ? context.customFields?.[fieldName] : undefined;
+  }
+}
+
 function resolveDynamicProps(
   node: BuilderNode,
   context?: PublicBuilderPostContext,
@@ -871,23 +979,7 @@ function resolveDynamicProps(
 
   for (const [property, binding] of Object.entries(node.dynamicBindings)) {
     if (!binding || typeof binding.source !== "string") continue;
-    let value: unknown;
-
-    switch (binding.source) {
-      case "current.title": value = context.title; break;
-      case "current.slug": value = context.slug; break;
-      case "current.url": value = context.url; break;
-      case "current.description": value = context.description; break;
-      case "current.excerpt": value = context.excerpt; break;
-      case "current.content": value = context.contentHtml; break;
-      case "current.featuredImage": value = context.featuredImage; break;
-      case "current.publishedAt": value = context.publishedAt instanceof Date ? context.publishedAt.toISOString() : context.publishedAt; break;
-      case "current.authorName": value = context.authorName; break;
-      case "current.authorBio": value = context.authorBio; break;
-      case "current.categories": value = context.categories?.map((item) => item.name).filter(Boolean).join(", "); break;
-      case "custom.field": value = binding.fieldName ? context.customFields?.[binding.fieldName] : undefined; break;
-      default: value = undefined;
-    }
+    const value = resolveDynamicSource(binding.source, binding.fieldName, context);
 
     if (value !== undefined && value !== null && value !== "") {
       resolved[property] = value;
@@ -898,6 +990,87 @@ function resolveDynamicProps(
 
   return resolved;
 }
+
+function decodeHtmlEntities(value: string) {
+  return value.replace(
+    /&(?:amp|lt|gt|quot|#39);|&#(?:\d+|x[\da-f]+);/gi,
+    (entity) => {
+      const namedEntities: Record<string, string> = {
+        "&amp;": "&",
+        "&lt;": "<",
+        "&gt;": ">",
+        "&quot;": '"',
+        "&#39;": "'",
+      };
+      const namedValue = namedEntities[entity.toLowerCase()];
+      if (namedValue) return namedValue;
+
+      const codePoint = entity.toLowerCase().startsWith("&#x")
+        ? Number.parseInt(entity.slice(3, -1), 16)
+        : Number.parseInt(entity.slice(2, -1), 10);
+      return codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : entity;
+    },
+  );
+}
+
+function escapeHtmlText(value: string) {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character];
+  });
+}
+
+function resolveInlineDynamicContent(
+  html: string,
+  context?: PublicBuilderPostContext,
+) {
+  return html.replace(
+    /<span\b([^>]*)>([\s\S]*?)<\/span>/gi,
+    (span, attributes: string) => {
+      const sourceMatch = attributes.match(
+        /\bdata-builder-dynamic="([^"]*)"/i,
+      );
+      if (!sourceMatch) return span;
+
+      const source = decodeHtmlEntities(sourceMatch[1]);
+      if (!isBuilderDynamicSource(source)) return span;
+
+      const fieldMatch = attributes.match(
+        /\bdata-builder-field="([^"]*)"/i,
+      );
+      const fallbackMatch = attributes.match(
+        /\bdata-builder-fallback="([^"]*)"/i,
+      );
+      const value = resolveDynamicSource(
+        source,
+        fieldMatch ? decodeHtmlEntities(fieldMatch[1]) : undefined,
+        context,
+      );
+      const fallback = fallbackMatch
+        ? decodeHtmlEntities(fallbackMatch[1])
+        : "";
+      const text =
+        value !== undefined && value !== null && value !== ""
+          ? typeof value === "string" ||
+            typeof value === "number" ||
+            typeof value === "boolean"
+            ? String(value)
+            : ""
+          : fallback;
+
+      return escapeHtmlText(text);
+    },
+  );
+}
+
 // PUBLIC_LIST_LAYOUT_V6_2
 // PUBLIC_ICON_SOCIAL_GAP_V6_4
 // PUBLIC_GAP_CONFLICT_FIX_V7
@@ -931,6 +1104,10 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     typeof props[key] === "string" ? (props[key] as string) : fallback;
   const styleProp = (key: string, fallback: string) =>
     `var(--builder-prop-${key}, ${fallback})`;
+  const optionalStyleProp = (key: string, fallback: string) =>
+    Object.prototype.hasOwnProperty.call(props, key)
+      ? styleProp(key, fallback)
+      : undefined;
   const link = (value: unknown) => safeUrl(value) || "#";
 
   if (["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
@@ -1023,6 +1200,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   if (node.type === "pagination") return <nav key={node.id} {...common} aria-label="Pagination"><a href={stringProp("previousUrl", "?page=1")}>{stringProp("previousText", "Previous")}</a><span style={{ margin: "0 12px" }}>{stringProp("currentLabel", "Page")}</span><a href={stringProp("nextUrl", "?page=2")}>{stringProp("nextText", "Next")}</a></nav>;
 
   if (node.type === "alert") {
+    const alertColors = getBuilderAlertColors(props.alertType);
     return <PublicBuilderAlert
       key={node.id}
       id={common.id}
@@ -1030,7 +1208,25 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       title={stringProp("title", "Alert heading")}
       message={stringProp("message", "Write your notice here.")}
       alertType={stringProp("alertType", "info")}
-      dismissible={Boolean(props.dismissible)}
+      dismissible={props.dismissible !== false}
+      dismissIcon={stringProp("dismissIcon", "X")}
+      alertBackground={optionalStyleProp("alertBackground", alertColors.background)}
+      alertBorderColor={optionalStyleProp("alertBorderColor", alertColors.border)}
+      alertBorderWidth={optionalStyleProp("alertBorderWidth", "4px")}
+      titleColor={optionalStyleProp("titleColor", "")}
+      titleFontSize={optionalStyleProp("titleFontSize", "")}
+      titleFontWeight={optionalStyleProp("titleFontWeight", "")}
+      titleTextShadow={optionalStyleProp("titleTextShadow", "")}
+      descriptionColor={optionalStyleProp("descriptionColor", "")}
+      descriptionFontSize={optionalStyleProp("descriptionFontSize", "")}
+      descriptionFontWeight={optionalStyleProp("descriptionFontWeight", "")}
+      descriptionTextShadow={optionalStyleProp("descriptionTextShadow", "")}
+      dismissIconSize={styleProp("dismissIconSize", "16px")}
+      dismissIconVerticalPosition={styleProp("dismissIconVerticalPosition", "6px")}
+      dismissIconHorizontalPosition={styleProp("dismissIconHorizontalPosition", "7px")}
+      dismissIconNormalColor={optionalStyleProp("dismissIconNormalColor", "inherit")}
+      dismissIconHoverColor={optionalStyleProp("dismissIconHoverColor", "inherit")}
+      dismissIconTransitionDuration={styleProp("dismissIconTransitionDuration", "0.2s")}
       style={style}
     />;
   }
@@ -1086,13 +1282,14 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     ) : <Tag key={node.id} {...common}>{text(node)}</Tag>;
   }
   if (node.type === "text") {
-    const richText = sanitizeHtml(stringProp("content"), {
+    const sanitizedRichText = sanitizeHtml(stringProp("content"), {
       allowedTags: [...sanitizeHtml.defaults.allowedTags, "h1", "h2", "h3", "h4", "h5", "h6", "img", "figure", "figcaption", "table", "thead", "tbody", "tr", "th", "td", "hr", "span"],
       allowedAttributes: {
         ...sanitizeHtml.defaults.allowedAttributes,
         "*": ["class", "style", "title"],
         a: ["href", "target", "rel", "title"],
         img: ["src", "alt", "title", "width", "height", "loading"],
+        span: ["data-builder-dynamic", "data-builder-field", "data-builder-fallback", "contenteditable"],
         th: ["colspan", "rowspan"],
         td: ["colspan", "rowspan"],
       },
@@ -1111,7 +1308,49 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       allowedSchemes: ["http", "https", "mailto", "tel"],
       allowProtocolRelative: false,
     });
-    return <div key={node.id} {...common} dangerouslySetInnerHTML={{ __html: richText }} />;
+    const richText = resolveInlineDynamicContent(
+      sanitizedRichText,
+      postContext,
+    );
+    const textColumns = Number(props.textColumns);
+    const textEditorStyle: BuilderTextInlineStyle = {
+      ...style,
+      columnCount: Number.isInteger(textColumns) && textColumns > 0 ? textColumns : undefined,
+      columnGap: cssLength(props.textColumnGap, "20px"),
+      "--builder-text-paragraph-spacing": cssLength(props.paragraphSpacing, "16px"),
+      "--builder-text-link-color": stringProp("linkColor", "inherit"),
+      "--builder-text-link-hover-color": stringProp("linkHoverColor", stringProp("linkColor", "inherit")),
+      "--builder-text-link-transition-duration": cssLength(props.linkHoverTransitionDuration, "0s"),
+      "--builder-drop-cap-primary-color": stringProp("dropCapPrimaryColor", "#3984e8"),
+      "--builder-drop-cap-secondary-color": stringProp("dropCapSecondaryColor", "#ffffff"),
+      "--builder-drop-cap-padding": props.dropCapView === "default"
+        ? "0px"
+        : cssLength(props.dropCapSize, "5px"),
+      "--builder-drop-cap-space": cssLength(props.dropCapSpace, "10px"),
+      "--builder-drop-cap-border-radius": cssLength(props.dropCapBorderRadius, "0%"),
+      "--builder-drop-cap-border-top": cssLength(props.dropCapBorderTop, "0px"),
+      "--builder-drop-cap-border-right": cssLength(props.dropCapBorderRight, "0px"),
+      "--builder-drop-cap-border-bottom": cssLength(props.dropCapBorderBottom, "0px"),
+      "--builder-drop-cap-border-left": cssLength(props.dropCapBorderLeft, "0px"),
+      "--builder-drop-cap-text-shadow": stringProp("dropCapTextShadow", "none"),
+      "--builder-drop-cap-font-family": stringProp("dropCapFontFamily", "inherit"),
+      "--builder-drop-cap-font-size": cssLength(props.dropCapFontSize, "3.5em"),
+      "--builder-drop-cap-font-weight": stringProp("dropCapFontWeight", "700"),
+      "--builder-drop-cap-font-style": stringProp("dropCapFontStyle", "normal"),
+      "--builder-drop-cap-line-height": stringProp("dropCapLineHeight", "0.8"),
+      "--builder-drop-cap-text-transform": stringProp("dropCapTextTransform", "none"),
+      "--builder-drop-cap-text-decoration": stringProp("dropCapTextDecoration", "none"),
+    };
+    return (
+      <div
+        key={node.id}
+        {...common}
+        className={`${typeof common.className === "string" ? common.className : ""} builder-text-editor${props.dropCap === true ? " builder-text-editor-drop-cap" : ""}`}
+        data-builder-drop-cap-view={props.dropCap === true ? stringProp("dropCapView", "default") : undefined}
+        style={textEditorStyle}
+        dangerouslySetInnerHTML={{ __html: richText }}
+      />
+    );
   }
   if (node.type === "button") {
     const target = props.target === "_blank" ? "_blank" : undefined;
@@ -1314,7 +1553,47 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       <div><h3>{stringProp("title")}</h3><p>{stringProp("description")}</p>{props.caption ? <small>{stringProp("caption")}</small> : null}</div>
     </div>;
   }
-  if (node.type === "divider") return <hr key={node.id} {...common} style={{ ...style, border: 0, borderTop: `${stringProp("thickness", "1px")} ${stringProp("style", "solid")} ${stringProp("color", "#e2e8f0")}` }} />;
+  if (node.type === "divider") {
+    return (
+      <BuilderDivider
+        key={node.id}
+        {...common}
+        width={styleProp("width", stringProp("width", "100%"))}
+        align={styleProp("align", stringProp("align", "center"))}
+        lineStyle={stringProp("style", "solid")}
+        weight={styleProp("weight", stringProp("weight", stringProp("thickness", "1px")))}
+        color={styleProp("color", stringProp("color", "#e2e8f0"))}
+        gap={styleProp("gap", stringProp("gap", "15px"))}
+        look={stringProp("look", "line")}
+        text={stringProp("text", "Divider")}
+        htmlTag={stringProp("htmlTag", "span")}
+        textAlign={stringProp("textAlign", "center")}
+        iconName={stringProp("iconName", "Star")}
+        textSpacing={styleProp("textSpacing", stringProp("textSpacing", "12px"))}
+        textFontFamily={styleProp("textFontFamily", stringProp("textFontFamily", ""))}
+        textFontSize={styleProp("textFontSize", stringProp("textFontSize", ""))}
+        textFontWeight={styleProp("textFontWeight", stringProp("textFontWeight", ""))}
+        textFontStyle={stringProp("textFontStyle", "normal")}
+        textLineHeight={styleProp("textLineHeight", stringProp("textLineHeight", ""))}
+        textLetterSpacing={styleProp("textLetterSpacing", stringProp("textLetterSpacing", ""))}
+        textTransform={stringProp("textTransform", "none")}
+        textDecoration={stringProp("textDecoration", "none")}
+        textStrokeWidth={styleProp("textStrokeWidth", stringProp("textStrokeWidth", "0px"))}
+        textStrokeColor={styleProp("textStrokeColor", stringProp("textStrokeColor", "#334155"))}
+        textShadow={styleProp("textShadow", stringProp("textShadow", ""))}
+        iconView={stringProp("iconView", "default")}
+        iconSize={styleProp("iconSize", stringProp("iconSize", "16px"))}
+        iconPadding={styleProp("iconPadding", stringProp("iconPadding", "0px"))}
+        iconPrimaryColor={styleProp("iconPrimaryColor", stringProp("iconPrimaryColor", "#334155"))}
+        iconSecondaryColor={styleProp("iconSecondaryColor", stringProp("iconSecondaryColor", "#ffffff"))}
+        iconAlign={stringProp("iconAlign", "center")}
+        iconSpacing={styleProp("iconSpacing", stringProp("iconSpacing", "12px"))}
+        iconRotate={styleProp("iconRotate", stringProp("iconRotate", "0deg"))}
+        iconBorderWidth={styleProp("iconBorderWidth", stringProp("iconBorderWidth", "0px"))}
+        iconBorderRadius={styleProp("iconBorderRadius", stringProp("iconBorderRadius", "0px"))}
+      />
+    );
+  }
   if (node.type === "spacer") return <div key={node.id} {...common} style={{ ...style, minHeight: style.minHeight || style.height || stringProp("height", "40px") }} aria-hidden="true" />;
   if (node.type === "video") {
     return (
@@ -1558,20 +1837,99 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       </div>
     );
   }  if (node.type === "toggle") return <details key={node.id} {...common} open={Boolean(props.open)}><summary>{stringProp("title", "Toggle")}</summary><div>{stringProp("content")}</div></details>;
-  if (node.type === "counter") return <div key={node.id} {...common}><strong>{stringProp("prefix")}{String(props.end ?? 0)}{stringProp("suffix")}</strong><div>{stringProp("title")}</div></div>;
+  if (node.type === "counter") {
+    const showSeparator =
+      props.thousandSeparator !== false &&
+      props.thousandSeparator !== "no" &&
+      props.thousandSeparator !== "false";
+    return (
+      <div key={node.id} {...common}>
+        <PublicBuilderCounter
+          start={Number(props.start ?? 0)}
+          end={Number(props.end ?? 100)}
+          duration={Number(props.duration ?? 2000)}
+          prefix={stringProp("prefix")}
+          suffix={stringProp("suffix")}
+          title={stringProp("title")}
+          titleTag={stringProp("titleTag", "div")}
+          thousandSeparator={showSeparator}
+          thousandSeparatorChar={stringProp("thousandSeparatorChar")}
+          numberColor={styleProp("numberColor", stringProp("numberColor"))}
+          titleColor={styleProp("titleColor", stringProp("titleColor"))}
+          numberFontSize={styleProp("numberFontSize", stringProp("numberFontSize", "28px"))}
+          titleFontSize={styleProp("titleFontSize", stringProp("titleFontSize", "16px"))}
+          numberFontWeight={styleProp("numberFontWeight", stringProp("numberFontWeight", "700"))}
+          titleFontWeight={styleProp("titleFontWeight", stringProp("titleFontWeight", "400"))}
+          style={{ width: "100%" }}
+        />
+      </div>
+    );
+  }
   if (node.type === "progress") {
     const percent = Math.max(0, Math.min(100, Number(props.percentage || 0)));
-    return <div key={node.id} {...common}><span>{stringProp("title", "Progress")}</span><progress max={100} value={percent} /> {percent}%</div>;
+    const ProgressTitle = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
+      .find((tag) => tag === props.titleTag) || "span";
+    const showPercentage = props.displayPercentage !== false;
+    const progressColor = styleProp("barColor", stringProp("barColor", getBuilderProgressColor(props.progressType)));
+    return (
+      <div key={node.id} {...common}>
+        {props.titleDisplay !== false ? (
+          <ProgressTitle style={{ color: styleProp("titleColor", stringProp("titleColor", "#0c2f55")) }}>
+            {stringProp("title", "Progress")}
+          </ProgressTitle>
+        ) : null}
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          style={{
+            height: styleProp("barHeight", stringProp("barHeight", "9px")),
+            borderRadius: styleProp("barBorderRadius", stringProp("barBorderRadius", "20px")),
+            background: styleProp("barBackgroundColor", stringProp("barBackgroundColor", "#e2e8f0")),
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              height: "100%",
+              width: `${percent}%`,
+              background: progressColor,
+              color: styleProp("percentageColor", stringProp("percentageColor", "#ffffff")),
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>{stringProp("innerText")}</span>
+            {showPercentage ? <span>{percent}%</span> : null}
+          </div>
+        </div>
+      </div>
+    );
   }
   if (node.type === "rating" || node.type === "star-rating") {
     const maximum = Math.max(1, Math.min(10, Math.round(Number(props.maxRating || 5))));
     const rating = Math.max(0, Math.min(maximum, Number(props.rating || 0)));
-    const starColor = stringProp("starColor", "#f59e0b");
-    const emptyColor = stringProp("emptyColor", "#dbe3ed");
-    const starSize = styleProp("starSize", stringProp("starSize", "20px"));
-    return <div key={node.id} {...common} style={{ ...style, display: "inline-flex", alignItems: "center", gap: 2, lineHeight: 1, fontSize: starSize, color: starColor }}>{Array.from({ length: maximum }, (_, index) => {
+    const isRatingWidget = node.type === "rating";
+    const starColor = isRatingWidget
+      ? styleProp("iconColor", stringProp("iconColor", "#f5a623"))
+      : stringProp("starColor", "#f59e0b");
+    const emptyColor = isRatingWidget
+      ? styleProp("iconUnmarkedColor", stringProp("iconUnmarkedColor", "#d3d3d3"))
+      : stringProp("emptyColor", "#dbe3ed");
+    const starSize = isRatingWidget
+      ? styleProp("iconSize", cssLength(props.iconSize, "16px"))
+      : styleProp("starSize", stringProp("starSize", "20px"));
+    const icon = isRatingWidget && props.ratingIcon === "heart" ? "♥" : "★";
+    const alignment = isRatingWidget ? stringProp("iconAlignment", "left") : "left";
+    const justifyContent = alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start";
+    const iconGap = isRatingWidget ? styleProp("iconGap", cssLength(props.iconGap, "0px")) : "2px";
+    return <div key={node.id} {...common} style={{ ...style, display: "inline-flex", alignItems: "center", justifyContent, gap: iconGap, lineHeight: 1, fontSize: starSize, color: starColor }}>{Array.from({ length: maximum }, (_, index) => {
       const fill = Math.max(0, Math.min(1, rating - index)) * 100;
-      return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>★</span>;
+      return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>{icon}</span>;
     })}{props.showValue ? <small style={{ marginLeft: 6, fontSize: 12, color: style.color || "#64748b" }}>{rating.toFixed(1)} / {maximum}</small> : null}</div>;
   }
   if (node.type === "testimonial") return <blockquote key={node.id} {...common}><p>{stringProp("quote")}</p><strong>{stringProp("name")}</strong><small>{stringProp("role")}</small></blockquote>;

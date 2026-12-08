@@ -44,11 +44,18 @@ export default function BuilderRichTextEditor({ value, onChange }: Props) {
             "advlist", "autolink", "lists", "link", "image", "charmap",
             "preview", "anchor", "searchreplace", "visualblocks", "code",
             "fullscreen", "insertdatetime", "media", "table", "wordcount",
-            "help", "hr", "nonbreaking", "emoticons",
+            "help", "nonbreaking", "emoticons",
           ],
+          setup: (editor) => {
+            editor.ui.registry.addButton("insertHorizontalRule", {
+              text: "Horizontal line",
+              tooltip: "Insert horizontal line",
+              onAction: () => editor.insertContent("<hr />"),
+            });
+          },
           toolbar: [
             "undo redo | blocks | fontfamily fontsize | bold italic underline strikethrough | forecolor backcolor",
-            "alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image media table hr",
+            "alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image media table insertHorizontalRule",
             "removeformat | visualblocks code fullscreen",
           ].join(" | "),
           block_formats: "Paragraph=p; Heading 1=h1; Heading 2=h2; Heading 3=h3; Heading 4=h4; Heading 5=h5; Heading 6=h6; Preformatted=pre; Blockquote=blockquote",

@@ -94,6 +94,28 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     icon: "AlignLeft",
     defaultProps: {
       content: "Add your text here.",
+      dropCap: false,
+      dropCapView: "default",
+      dropCapPrimaryColor: "#3984e8",
+      dropCapSecondaryColor: "#ffffff",
+      dropCapSize: "5px",
+      dropCapSpace: "10px",
+      dropCapBorderRadius: "0%",
+      dropCapBorderTop: "0px",
+      dropCapBorderRight: "0px",
+      dropCapBorderBottom: "0px",
+      dropCapBorderLeft: "0px",
+      dropCapTextShadow: "",
+      dropCapFontFamily: "",
+      dropCapFontSize: "3.5em",
+      dropCapFontWeight: "700",
+      dropCapFontStyle: "normal",
+      dropCapLineHeight: "0.8",
+      dropCapTextTransform: "none",
+      dropCapTextDecoration: "none",
+      textColumns: "",
+      textColumnGap: "20px",
+      paragraphSpacing: "16px",
     },
   },
   {
@@ -194,7 +216,37 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       style: "solid",
       color: "#e2e8f0",
       thickness: "1px",
+      weight: "1px",
       width: "100%",
+      align: "center",
+      look: "line",
+      text: "Divider",
+      htmlTag: "span",
+      iconName: "Star",
+      gap: "15px",
+      textSpacing: "12px",
+      textAlign: "center",
+      textFontFamily: "",
+      textFontSize: "",
+      textFontWeight: "",
+      textFontStyle: "normal",
+      textLineHeight: "",
+      textLetterSpacing: "",
+      textTransform: "none",
+      textDecoration: "none",
+      textStrokeWidth: "0px",
+      textStrokeColor: "#334155",
+      textShadow: "",
+      iconView: "default",
+      iconSize: "16px",
+      iconPadding: "0px",
+      iconPrimaryColor: "#334155",
+      iconSecondaryColor: "#ffffff",
+      iconAlign: "center",
+      iconSpacing: "12px",
+      iconRotate: "0deg",
+      iconBorderWidth: "0px",
+      iconBorderRadius: "0px",
     },
   },
   {
@@ -217,9 +269,12 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       start: 0,
       end: 100,
       prefix: "",
-      suffix: "+",
-      title: "Counter",
-      duration: 1500,
+      suffix: "",
+      title: "Cool Number",
+      titleTag: "div",
+      duration: 2000,
+      thousandSeparator: true,
+      thousandSeparatorChar: "",
     },
   },
   {
@@ -231,17 +286,33 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     defaultProps: {
       title: "Progress",
       percentage: 75,
+      titleTag: "span",
+      titleDisplay: true,
+      progressType: "",
+      displayPercentage: true,
+      innerText: "Web Designer",
+      titleColor: "#0c2f55",
+      percentageColor: "#ffffff",
+      barBackgroundColor: "#e2e8f0",
+      barHeight: "9px",
+      barBorderRadius: "20px",
     },
   },
   {
     type: "rating",
-    label: "Star Rating",
+    label: "Rating",
     description: "Display star rating",
     category: "Basic",
     icon: "Star",
     defaultProps: {
       rating: 5,
       maxRating: 5,
+      ratingIcon: "star",
+      iconSize: "16px",
+      iconGap: "0px",
+      iconColor: "#f5a623",
+      iconUnmarkedColor: "#d3d3d3",
+      iconAlignment: "left",
     },
   },
 
@@ -874,7 +945,13 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     description: "Dismissible notice with type, title and message",
     category: "Basic",
     icon: "BellRing",
-    defaultProps: { title: "Alert heading", message: "Write your notice here.", alertType: "info", dismissible: false },
+    defaultProps: {
+      title: "This is an Alert",
+      message: "I am a description. Click the edit button to change this text.",
+      alertType: "info",
+      dismissible: true,
+      dismissIcon: "X",
+    },
   },
   {
     type: "image-gallery",
@@ -910,7 +987,7 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
   },
   {
     type: "sidebar",
-    label: "CMS Sidebar",
+    label: "Sidebar",
     description: "A reusable sidebar area containing nested Builder elements",
     category: "Layout",
     icon: "PanelRight",
@@ -920,17 +997,50 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
 
 ];
 
-export const BUILDER_WIDGET_CATEGORIES = [
-  "Layout",
-  "Basic",
-  "Media",
-  "Site",
-  "Dynamic",
-  "Interactive",
-  "Marketing",
-  "Forms",
-  "Developer",
-] as const;
+const ELEMENTOR_CORE_WIDGET_TYPES = new Set([
+  "section",
+  "container",
+  "inner-section",
+  "heading",
+  "text",
+  "button",
+  "image",
+  "icon",
+  "icon-box",
+  "icon-list",
+  "image-box",
+  "divider",
+  "spacer",
+  "counter",
+  "progress",
+  "rating",
+  "video",
+  "audio",
+  "image-carousel",
+  "image-gallery",
+  "social-icons",
+  "google-maps",
+  "accordion",
+  "tabs",
+  "toggle",
+  "testimonial",
+  "alert",
+  "menu-anchor",
+  "read-more",
+  "shortcode",
+  "sidebar",
+  "star-rating",
+  "html",
+]);
+
+// Keep custom definitions available to render saved documents, not in the new-widget palette.
+export const BUILDER_WIDGET_CATEGORIES = Array.from(
+  new Set(
+    BUILDER_WIDGETS.filter((widget) =>
+      ELEMENTOR_CORE_WIDGET_TYPES.has(widget.type),
+    ).map((widget) => widget.category),
+  ),
+);
 
 export function getBuilderWidget(
   type: string,
@@ -944,6 +1054,55 @@ export function getBuilderWidgetsByCategory(
   category: string,
 ): BuilderWidgetDefinition[] {
   return BUILDER_WIDGETS.filter(
-    (widget) => widget.category === category,
+    (widget) =>
+      widget.category === category &&
+      ELEMENTOR_CORE_WIDGET_TYPES.has(widget.type),
   );
+}
+
+export function getBuilderProgressColor(type: unknown): string {
+  switch (type) {
+    case "info":
+      return "#23a3d8";
+    case "success":
+      return "#4caf50";
+    case "warning":
+      return "#ffba00";
+    case "danger":
+      return "#dc3545";
+    default:
+      return "#3984e8";
+  }
+}
+
+export function formatBuilderCounterNumber(
+  value: unknown,
+  useSeparator: boolean,
+  separator: string,
+): string {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) return "0";
+
+  const formatted = new Intl.NumberFormat("en-US", {
+    useGrouping: useSeparator,
+    maximumFractionDigits: 20,
+  }).format(number);
+  return useSeparator ? formatted.replace(/,/g, separator || ",") : formatted;
+}
+
+export function getBuilderAlertColors(type: unknown): {
+  color: string;
+  background: string;
+  border: string;
+} {
+  switch (type) {
+    case "success":
+      return { color: "#166534", background: "#f0fdf4", border: "#86efac" };
+    case "warning":
+      return { color: "#92400e", background: "#fffbeb", border: "#fcd34d" };
+    case "danger":
+      return { color: "#991b1b", background: "#fef2f2", border: "#fca5a5" };
+    default:
+      return { color: "#1e40af", background: "#eff6ff", border: "#93c5fd" };
+  }
 }

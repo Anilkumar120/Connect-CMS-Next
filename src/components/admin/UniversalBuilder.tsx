@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  createElement,
   createContext,
   useCallback,
   useEffect,
@@ -85,6 +86,7 @@ import BuilderRichTextEditor from "@/components/admin/BuilderRichTextEditor";
 import BannerSlider, {
   type BannerSliderSlide,
 } from "@/components/public/BannerSlider";
+import BuilderDivider from "@/components/public/BuilderDivider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
 import BuilderBackgroundVideo from "@/components/public/BuilderBackgroundVideo";
 import BuilderBackgroundSlideshow from "@/components/public/BuilderBackgroundSlideshow";
@@ -94,6 +96,7 @@ import {
   combineBuilderSpacing,
 } from "@/lib/builder/spacing";
 import {
+  resolveBuilderStyleInteraction,
   resolveBuilderProps,
   resolveBuilderStyles,
   setBuilderPropForDevice,
@@ -115,7 +118,8 @@ import type {
   BuilderTypography,
   BuilderBorder,
   BuilderStyle,
-  BuilderDynamicBinding,
+  BuilderStyleInteraction,
+  BuilderStyleInteractionState,
 } from "@/lib/builder/types";
 
 import {
@@ -130,7 +134,38 @@ import {
 import {
   BUILDER_WIDGETS,
   BUILDER_WIDGET_CATEGORIES,
+  formatBuilderCounterNumber,
+  getBuilderAlertColors,
+  getBuilderProgressColor,
+  getBuilderWidgetsByCategory,
 } from "@/lib/builder/widgets";
+
+type BuilderTextInlineStyle = CSSProperties & {
+  "--builder-alert-dismiss-color"?: string;
+  "--builder-alert-dismiss-hover-color"?: string;
+  "--builder-alert-dismiss-transition"?: string;
+  "--builder-text-paragraph-spacing"?: string;
+  "--builder-text-link-color"?: string;
+  "--builder-text-link-hover-color"?: string;
+  "--builder-text-link-transition-duration"?: string;
+  "--builder-drop-cap-primary-color"?: string;
+  "--builder-drop-cap-secondary-color"?: string;
+  "--builder-drop-cap-padding"?: string;
+  "--builder-drop-cap-space"?: string;
+  "--builder-drop-cap-border-radius"?: string;
+  "--builder-drop-cap-border-top"?: string;
+  "--builder-drop-cap-border-right"?: string;
+  "--builder-drop-cap-border-bottom"?: string;
+  "--builder-drop-cap-border-left"?: string;
+  "--builder-drop-cap-text-shadow"?: string;
+  "--builder-drop-cap-font-family"?: string;
+  "--builder-drop-cap-font-size"?: string;
+  "--builder-drop-cap-font-weight"?: string;
+  "--builder-drop-cap-font-style"?: string;
+  "--builder-drop-cap-line-height"?: string;
+  "--builder-drop-cap-text-transform"?: string;
+  "--builder-drop-cap-text-decoration"?: string;
+};
 
 type Props = {
   target: BuilderTarget;
@@ -898,6 +933,71 @@ function builderTransformCss(transform: BuilderStyle["transformSettings"]) {
     `translate(${transform.translateX || "0"}, ${transform.translateY || "0"})`,
     `skew(${transform.skewX || 0}deg, ${transform.skewY || 0}deg)`,
   ].join(" ");
+}
+
+function builderInteractionStyleCss(
+  interaction: BuilderStyleInteraction,
+  device: BuilderDevice,
+): CSSProperties {
+  const style: CSSProperties = {};
+  if (interaction.color !== undefined) {
+    style.color = getResponsiveScalar(interaction.color, device);
+  }
+  Object.assign(style, backgroundToCss(interaction.background, device));
+
+  const border = interaction.border;
+  if (border) {
+    if (border.style !== undefined) style.borderStyle = border.style;
+    if (border.width !== undefined) style.borderWidth = border.width;
+    if (border.color !== undefined) {
+      style.borderColor = getResponsiveScalar(border.color, device);
+    }
+    if (border.radius !== undefined) {
+      style.borderRadius = getResponsiveValue(border.radius, device);
+    }
+  }
+
+  const typography = interaction.typography;
+  if (typography) {
+    style.fontFamily = typography.fontFamily;
+    style.fontSize = getResponsiveValue(typography.fontSize, device);
+    style.fontWeight = typography.fontWeight;
+    style.lineHeight = typography.lineHeight;
+    style.letterSpacing = typography.letterSpacing;
+    style.wordSpacing = typography.wordSpacing;
+    style.fontStyle = typography.fontStyle;
+    style.textTransform = typography.textTransform;
+    style.textDecoration = typography.textDecoration;
+    style.textAlign = getResponsiveValue(typography.textAlign, device);
+    style.textShadow = typography.textShadow;
+    style.WebkitTextStroke = typography.textStroke;
+  }
+
+  if (interaction.blendMode !== undefined) {
+    style.mixBlendMode = interaction.blendMode as CSSProperties["mixBlendMode"];
+  }
+  if (interaction.opacity !== undefined) style.opacity = interaction.opacity;
+  if (interaction.boxShadow !== undefined) style.boxShadow = interaction.boxShadow;
+  if (interaction.transformSettings) {
+    style.transform = builderTransformCss(interaction.transformSettings);
+    style.transformOrigin = interaction.transformSettings.origin || "center center";
+  }
+  if (interaction.filters) {
+    const filters = interaction.filters;
+    const values = [
+      filters.blur ? `blur(${filters.blur}px)` : "",
+      filters.brightness !== undefined ? `brightness(${filters.brightness}%)` : "",
+      filters.contrast !== undefined ? `contrast(${filters.contrast}%)` : "",
+      filters.saturation !== undefined ? `saturate(${filters.saturation}%)` : "",
+      filters.hue ? `hue-rotate(${filters.hue}deg)` : "",
+      filters.grayscale ? `grayscale(${filters.grayscale}%)` : "",
+      filters.sepia ? `sepia(${filters.sepia}%)` : "",
+      filters.invert ? `invert(${filters.invert}%)` : "",
+    ].filter(Boolean);
+    if (values.length) style.filter = values.join(" ");
+  }
+
+  return style;
 }
 
 function getNodeInlineStyle(
@@ -2189,6 +2289,59 @@ function SpacingControl({
   );
 }
 
+function StyleStateTabs({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ label: string; value: string }>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`${label} style state`}
+      style={{
+        display: "flex",
+        borderBottom: "1px solid #e2e8f0",
+        marginBottom: 12,
+        minWidth: 0,
+      }}
+    >
+      {options.map((option) => {
+        const active = value === option.value;
+
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            style={{
+              flex: "1 1 0",
+              minWidth: 0,
+              padding: "8px 6px",
+              border: 0,
+              borderBottom: active ? "2px solid #3984e8" : "2px solid transparent",
+              marginBottom: -1,
+              background: "transparent",
+              color: active ? "#0c2f55" : "#64748b",
+              fontSize: 12,
+              fontWeight: active ? 700 : 500,
+              cursor: "pointer",
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ControlGroup({
   title,
   children,
@@ -2286,26 +2439,14 @@ function PreviewNode({
   const widgetDisplay = (fallback: "flex" | "grid") =>
     inlineStyle.display === "block" ? fallback : inlineStyle.display || fallback;
 
-  if (hovered && resolvedStyles.backgroundHover) {
-    Object.assign(inlineStyle, backgroundToCss(resolvedStyles.backgroundHover, device));
-  }
-  if (hovered && resolvedStyles.colorHover) {
-    inlineStyle.color = getResponsiveScalar(resolvedStyles.colorHover, device);
-  }
-  if (hovered && resolvedStyles.transformSettingsHover) {
-    inlineStyle.transform = builderTransformCss(resolvedStyles.transformSettingsHover);
-    inlineStyle.transformOrigin =
-      resolvedStyles.transformSettingsHover.origin || "center center";
-  }
-  if (hovered && resolvedStyles.borderHover?.style && resolvedStyles.borderHover.style !== "none") {
-    inlineStyle.borderStyle = resolvedStyles.borderHover.style;
-    inlineStyle.borderWidth = resolvedStyles.borderHover.width || "1px";
-    inlineStyle.borderColor =
-      getResponsiveScalar(resolvedStyles.borderHover.color, device) || "#dbe3ed";
-    inlineStyle.borderRadius = getResponsiveValue(resolvedStyles.borderHover.radius, device);
-  }
-  if (hovered && resolvedStyles.boxShadowHover) {
-    inlineStyle.boxShadow = resolvedStyles.boxShadowHover;
+  if (hovered) {
+    Object.assign(
+      inlineStyle,
+      builderInteractionStyleCss(
+        resolveBuilderStyleInteraction(resolvedStyles, "hover"),
+        device,
+      ),
+    );
   }
 
   const advancedClass = node.advanced?.cssClasses || "";
@@ -2332,15 +2473,66 @@ function PreviewNode({
   }
 
   if (node.type === "alert") {
-    const alertType = String(props.alertType || "info");
-    const alertColors: Record<string, { color: string; background: string; border: string }> = {
-      success: { color: "#166534", background: "#f0fdf4", border: "#86efac" },
-      warning: { color: "#92400e", background: "#fffbeb", border: "#fcd34d" },
-      danger: { color: "#991b1b", background: "#fef2f2", border: "#fca5a5" },
-      info: { color: "#1e40af", background: "#eff6ff", border: "#93c5fd" },
+    const colors = getBuilderAlertColors(props.alertType);
+    const dismissIcon = themeIcons[String(props.dismissIcon || "X")];
+    const dismissIconStyle: BuilderTextInlineStyle = {
+      position: "absolute",
+      top: cssLength(props.dismissIconVerticalPosition, "6px"),
+      right: cssLength(props.dismissIconHorizontalPosition, "7px"),
+      fontSize: cssLength(props.dismissIconSize, "16px"),
+      lineHeight: 1,
+      "--builder-alert-dismiss-color": String(props.dismissIconNormalColor || "inherit"),
+      "--builder-alert-dismiss-hover-color": String(props.dismissIconHoverColor || props.dismissIconNormalColor || "inherit"),
+      "--builder-alert-dismiss-transition": String(props.dismissIconTransitionDuration || "0.2s"),
     };
-    const colors = alertColors[alertType] || alertColors.info;
-    return <div {...commonProps} role="status" style={{ ...inlineStyle, padding: 13, border: `1px solid ${colors.border}`, borderLeftWidth: 4, borderRadius: 5, background: colors.background, color: colors.color }}><strong>{String(props.title || "Alert heading")}</strong><p style={{ margin: "5px 0 0" }}>{String(props.message || "Write your notice here.")}</p>{props.dismissible ? <small style={{ display: "block", marginTop: 7, opacity: .7 }}>Dismissible notice preview</small> : null}</div>;
+    return (
+      <div
+        {...commonProps}
+        role="alert"
+        style={{
+          ...inlineStyle,
+          position: "relative",
+          padding: 13,
+          paddingRight: props.dismissible !== false ? 42 : undefined,
+          border: `1px solid ${String(props.alertBorderColor || colors.border)}`,
+          borderLeftWidth: cssLength(props.alertBorderWidth, "4px"),
+          borderRadius: 5,
+          background: String(props.alertBackground || colors.background),
+          color: colors.color,
+        }}
+      >
+        <strong
+          style={{
+            color: String(props.titleColor || ""),
+            fontSize: cssLength(props.titleFontSize, ""),
+            fontWeight: String(props.titleFontWeight || ""),
+            textShadow: String(props.titleTextShadow || ""),
+          }}
+        >
+          {String(props.title || "This is an Alert")}
+        </strong>
+        <p
+          style={{
+            margin: "5px 0 0",
+            color: String(props.descriptionColor || ""),
+            fontSize: cssLength(props.descriptionFontSize, ""),
+            fontWeight: String(props.descriptionFontWeight || ""),
+            textShadow: String(props.descriptionTextShadow || ""),
+          }}
+        >
+          {String(props.message || "I am a description. Click the edit button to change this text.")}
+        </p>
+        {props.dismissible !== false ? (
+          <span
+            aria-hidden="true"
+            style={dismissIconStyle}
+            className="public-builder-alert-dismiss"
+          >
+            {dismissIcon ? createElement(dismissIcon, { size: cssLength(props.dismissIconSize, "16px") }) : "×"}
+          </span>
+        ) : null}
+      </div>
+    );
   }
 
   if (node.type === "image-gallery") {
@@ -2425,7 +2617,44 @@ function PreviewNode({
       allowedSchemes: ["http", "https", "mailto", "tel"],
       allowProtocolRelative: false,
     });
-    return <div {...commonProps} className={`${styles.previewText} ${advancedClass}`} dangerouslySetInnerHTML={{ __html: safeRichText }} />;
+    const textColumns = Number(props.textColumns);
+    const textEditorStyle: BuilderTextInlineStyle = {
+      ...commonProps.style,
+      columnCount: Number.isInteger(textColumns) && textColumns > 0 ? textColumns : undefined,
+      columnGap: cssLength(props.textColumnGap, "20px"),
+      "--builder-text-paragraph-spacing": cssLength(props.paragraphSpacing, "16px"),
+      "--builder-text-link-color": String(props.linkColor || "inherit"),
+      "--builder-text-link-hover-color": String(props.linkHoverColor || props.linkColor || "inherit"),
+      "--builder-text-link-transition-duration": cssLength(props.linkHoverTransitionDuration, "0s"),
+      "--builder-drop-cap-primary-color": String(props.dropCapPrimaryColor || "#3984e8"),
+      "--builder-drop-cap-secondary-color": String(props.dropCapSecondaryColor || "#ffffff"),
+      "--builder-drop-cap-padding": props.dropCapView === "default"
+        ? "0px"
+        : cssLength(props.dropCapSize, "5px"),
+      "--builder-drop-cap-space": cssLength(props.dropCapSpace, "10px"),
+      "--builder-drop-cap-border-radius": cssLength(props.dropCapBorderRadius, "0%"),
+      "--builder-drop-cap-border-top": cssLength(props.dropCapBorderTop, "0px"),
+      "--builder-drop-cap-border-right": cssLength(props.dropCapBorderRight, "0px"),
+      "--builder-drop-cap-border-bottom": cssLength(props.dropCapBorderBottom, "0px"),
+      "--builder-drop-cap-border-left": cssLength(props.dropCapBorderLeft, "0px"),
+      "--builder-drop-cap-text-shadow": String(props.dropCapTextShadow || "none"),
+      "--builder-drop-cap-font-family": String(props.dropCapFontFamily || "inherit"),
+      "--builder-drop-cap-font-size": cssLength(props.dropCapFontSize, "3.5em"),
+      "--builder-drop-cap-font-weight": String(props.dropCapFontWeight || "700"),
+      "--builder-drop-cap-font-style": String(props.dropCapFontStyle || "normal"),
+      "--builder-drop-cap-line-height": String(props.dropCapLineHeight || "0.8"),
+      "--builder-drop-cap-text-transform": String(props.dropCapTextTransform || "none"),
+      "--builder-drop-cap-text-decoration": String(props.dropCapTextDecoration || "none"),
+    };
+    return (
+      <div
+        {...commonProps}
+        className={`${styles.previewText} ${advancedClass} builder-text-editor${props.dropCap === true ? " builder-text-editor-drop-cap" : ""}`}
+        data-builder-drop-cap-view={props.dropCap === true ? String(props.dropCapView || "default") : undefined}
+        style={textEditorStyle}
+        dangerouslySetInnerHTML={{ __html: safeRichText }}
+      />
+    );
   }
 
   if (node.type === "button") {
@@ -2528,14 +2757,41 @@ function PreviewNode({
 
   if (node.type === "divider") {
     return (
-      <hr
+      <BuilderDivider
         {...commonProps}
-        className={styles.previewDivider}
-        style={{
-          ...inlineStyle,
-          border: 0,
-          borderTop: `${String(props.thickness || "1px")} ${String(props.style || "solid")} ${String(props.color || "#e2e8f0")}`,
-        }}
+        width={cssLength(props.width, "100%")}
+        align={String(props.align || "center")}
+        lineStyle={String(props.style || "solid")}
+        weight={cssLength(props.weight || props.thickness, "1px")}
+        color={String(props.color || "#e2e8f0")}
+        gap={cssLength(props.gap, "15px")}
+        look={String(props.look || "line")}
+        text={String(props.text || "Divider")}
+        htmlTag={String(props.htmlTag || "span")}
+        textAlign={String(props.textAlign || "center")}
+        iconName={String(props.iconName || "Star")}
+        textSpacing={cssLength(props.textSpacing, "12px")}
+        textFontFamily={String(props.textFontFamily || "")}
+        textFontSize={cssLength(props.textFontSize, "")}
+        textFontWeight={String(props.textFontWeight || "")}
+        textFontStyle={String(props.textFontStyle || "normal")}
+        textLineHeight={cssLength(props.textLineHeight, "")}
+        textLetterSpacing={cssLength(props.textLetterSpacing, "")}
+        textTransform={String(props.textTransform || "none")}
+        textDecoration={String(props.textDecoration || "none")}
+        textStrokeWidth={cssLength(props.textStrokeWidth, "0px")}
+        textStrokeColor={String(props.textStrokeColor || "#334155")}
+        textShadow={String(props.textShadow || "")}
+        iconView={String(props.iconView || "default")}
+        iconSize={cssLength(props.iconSize, "16px")}
+        iconPadding={cssLength(props.iconPadding, "0px")}
+        iconPrimaryColor={String(props.iconPrimaryColor || "#334155")}
+        iconSecondaryColor={String(props.iconSecondaryColor || "#ffffff")}
+        iconAlign={String(props.iconAlign || "center")}
+        iconSpacing={cssLength(props.iconSpacing, "12px")}
+        iconRotate={String(props.iconRotate || "0deg")}
+        iconBorderWidth={cssLength(props.iconBorderWidth, "0px")}
+        iconBorderRadius={cssLength(props.iconBorderRadius, "0px")}
       />
     );
   }
@@ -3435,29 +3691,60 @@ function PreviewNode({
   }
 
   if (node.type === "counter") {
+    const showSeparator =
+      props.thousandSeparator !== false &&
+      props.thousandSeparator !== "no" &&
+      props.thousandSeparator !== "false";
+    const CounterTitle = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
+      .find((tag) => tag === props.titleTag) || "div";
     return (
       <div {...commonProps}>
-        <strong style={{ fontSize: 28 }}>
+        <strong
+          style={{
+            display: "block",
+            fontSize: cssLength(props.numberFontSize, "28px"),
+            fontWeight: String(props.numberFontWeight || "700"),
+            color: String(props.numberColor || ""),
+          }}
+        >
           {String(props.prefix || "")}
-          {String(props.end || 0)}
+          {formatBuilderCounterNumber(Number(props.end ?? 0), showSeparator, String(props.thousandSeparatorChar || ""))}
           {String(props.suffix || "")}
         </strong>
-        <div>{String(props.title || "")}</div>
+        {props.title ? (
+          <CounterTitle
+            style={{
+              fontSize: cssLength(props.titleFontSize, "16px"),
+              fontWeight: String(props.titleFontWeight || "400"),
+              color: String(props.titleColor || ""),
+            }}
+          >
+            {String(props.title)}
+          </CounterTitle>
+        ) : null}
       </div>
     );
   }
 
   if (node.type === "progress") {
     const percent = Math.min(100, Math.max(0, Number(props.percentage || 0)));
+    const ProgressTitle = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
+      .find((tag) => tag === props.titleTag) || "span";
+    const showPercentage = props.displayPercentage !== false;
+    const progressColor = String(props.barColor || getBuilderProgressColor(props.progressType));
 
     return (
       <div {...commonProps}>
-        <div>{String(props.title || "Progress")}</div>
+        {props.titleDisplay !== false ? (
+          <ProgressTitle style={{ color: String(props.titleColor || "#0c2f55") }}>
+            {String(props.title || "Progress")}
+          </ProgressTitle>
+        ) : null}
         <div
           style={{
-            height: 9,
-            borderRadius: 20,
-            background: "#e2e8f0",
+            height: cssLength(props.barHeight, "9px"),
+            borderRadius: cssLength(props.barBorderRadius, "20px"),
+            background: String(props.barBackgroundColor || "#e2e8f0"),
             overflow: "hidden",
           }}
         >
@@ -3465,11 +3752,19 @@ function PreviewNode({
             style={{
               height: "100%",
               width: `${percent}%`,
-              background: "#3984e8",
+              background: progressColor,
+              color: String(props.percentageColor || "#ffffff"),
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              overflow: "hidden",
+              whiteSpace: "nowrap",
             }}
-          />
+          >
+            <span>{String(props.innerText || "")}</span>
+            {showPercentage ? <span>{percent}%</span> : null}
+          </div>
         </div>
-        <small>{percent}%</small>
       </div>
     );
   }
@@ -3477,14 +3772,18 @@ function PreviewNode({
   if (node.type === "rating" || node.type === "star-rating") {
     const maximum = Math.max(1, Math.min(10, Math.round(Number(props.maxRating || 5))));
     const rating = Math.max(0, Math.min(maximum, Number(props.rating || 0)));
-    const starSize = cssLength(props.starSize, "20px");
-    const starColor = String(props.starColor || "#f59e0b");
-    const emptyColor = String(props.emptyColor || "#dbe3ed");
+    const isRatingWidget = node.type === "rating";
+    const starSize = cssLength(isRatingWidget ? props.iconSize : props.starSize, "20px");
+    const starColor = String(isRatingWidget ? props.iconColor || "#f5a623" : props.starColor || "#f59e0b");
+    const emptyColor = String(isRatingWidget ? props.iconUnmarkedColor || "#d3d3d3" : props.emptyColor || "#dbe3ed");
+    const icon = isRatingWidget && props.ratingIcon === "heart" ? "♥" : "★";
+    const alignment = isRatingWidget ? String(props.iconAlignment || "left") : "left";
+    const justifyContent = alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start";
     return (
-      <div {...commonProps} style={{ ...inlineStyle, display: "inline-flex", alignItems: "center", gap: 2, color: starColor, fontSize: starSize, lineHeight: 1 }}>
+      <div {...commonProps} style={{ ...inlineStyle, display: "inline-flex", alignItems: "center", justifyContent, gap: cssLength(isRatingWidget ? props.iconGap : "2px", "2px"), color: starColor, fontSize: starSize, lineHeight: 1 }}>
         {Array.from({ length: maximum }, (_, index) => {
           const fill = Math.max(0, Math.min(1, rating - index)) * 100;
-          return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>★</span>;
+          return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>{icon}</span>;
         })}
         {props.showValue ? <small style={{ marginLeft: 6, color: inlineStyle.color || "#64748b", fontSize: 12 }}>{rating.toFixed(1)} / {maximum}</small> : null}
       </div>
@@ -4173,24 +4472,13 @@ function SortableCanvasNode({
   const hasBackgroundMedia = backgroundSlides.length > 0 || Boolean(backgroundVideo);
   const containerPreviewStyle = getContainerPreviewStyle(node, device);
   if (layoutHovered) {
-    if (deviceStyles.backgroundHover) {
-      Object.assign(containerPreviewStyle, backgroundToCss(deviceStyles.backgroundHover, device));
-    }
-    if (deviceStyles.colorHover) {
-      containerPreviewStyle.color = getResponsiveScalar(deviceStyles.colorHover, device);
-    }
-    if (deviceStyles.borderHover?.style && deviceStyles.borderHover.style !== "none") {
-      containerPreviewStyle.borderStyle = deviceStyles.borderHover.style;
-      containerPreviewStyle.borderWidth = deviceStyles.borderHover.width || "1px";
-      containerPreviewStyle.borderColor = getResponsiveScalar(deviceStyles.borderHover.color, device) || "#dbe3ed";
-      containerPreviewStyle.borderRadius = getResponsiveValue(deviceStyles.borderHover.radius, device);
-    }
-    if (deviceStyles.boxShadowHover) containerPreviewStyle.boxShadow = deviceStyles.boxShadowHover;
-    if (deviceStyles.opacityHover !== undefined) containerPreviewStyle.opacity = deviceStyles.opacityHover;
-    if (deviceStyles.transformSettingsHover) {
-      containerPreviewStyle.transform = builderTransformCss(deviceStyles.transformSettingsHover);
-      containerPreviewStyle.transformOrigin = deviceStyles.transformSettingsHover.origin || "center center";
-    }
+    Object.assign(
+      containerPreviewStyle,
+      builderInteractionStyleCss(
+        resolveBuilderStyleInteraction(deviceStyles, "hover"),
+        device,
+      ),
+    );
   }
   if (hasBackgroundMedia) {
     containerPreviewStyle.position = containerPreviewStyle.position || "relative";
@@ -4662,9 +4950,14 @@ export default function UniversalBuilder({ target }: Props) {
   );
 
   const [inspectorTab, setInspectorTab] = useState<
-    "content" | "layout" | "style" | "advanced" | "dynamic"
+    "content" | "layout" | "style" | "advanced"
   >("content");
-  const [visualState, setVisualState] = useState<"normal" | "hover" | "active">("normal");
+  const [styleGroupStates, setStyleGroupStates] = useState<
+    Record<string, "normal" | "hover">
+  >({});
+  const [specialStyleStates, setSpecialStyleStates] = useState<
+    Record<string, "normal" | "hover" | "active">
+  >({});
   const [menuItemScope, setMenuItemScope] = useState<"main" | "submenu">("main");
 
   const [loading, setLoading] = useState(true);
@@ -6015,6 +6308,35 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
+  const updateInteractionStyle = (
+    state: BuilderStyleInteractionState,
+    key: keyof BuilderStyleInteraction,
+    value: unknown,
+  ) => {
+    if (!selectedId) return;
+
+    commitRoot(
+      updateTree(layout.root, selectedId, (node) => {
+        const resolvedStyles = resolveBuilderStyles(node.styles, device);
+        const interactionStates = resolvedStyles.interactionStates || {};
+        const currentState = interactionStates[state] || {};
+        const nextInteractionStates = {
+          ...interactionStates,
+          [state]: { ...currentState, [key]: value },
+        };
+        return {
+          ...node,
+          styles: setBuilderStyleForDevice(
+            node.styles,
+            "interactionStates",
+            nextInteractionStates,
+            device,
+          ),
+        };
+      }),
+    );
+  };
+
   const updateSpacing = (
     key: "padding" | "margin" | "stylePadding" | "styleMargin",
     value: BuilderSpacing,
@@ -6047,13 +6369,54 @@ export default function UniversalBuilder({ target }: Props) {
     key: keyof BuilderTypography,
     value: unknown,
     _responsive = false,
+    state: "normal" | "hover" = "normal",
   ) => {
     if (!selectedId) return;
 
     commitRoot(
       updateTree(layout.root, selectedId, (node) => {
-        const typography = resolveBuilderStyles(node.styles, device).typography || {};
-        const nextTypography = { ...typography, [key]: value } as BuilderTypography;
+        const resolvedStyles = resolveBuilderStyles(node.styles, device);
+        const typography =
+          state === "normal"
+            ? resolvedStyles.typography || {}
+            : resolvedStyles.interactionStates?.[state]?.typography || {};
+        const currentTypographyValue = typography[key];
+        const responsiveTypographyValue =
+          currentTypographyValue &&
+          typeof currentTypographyValue === "object" &&
+          ("desktop" in (currentTypographyValue as Record<string, unknown>) ||
+            "tablet" in (currentTypographyValue as Record<string, unknown>) ||
+            "mobile" in (currentTypographyValue as Record<string, unknown>))
+            ? (currentTypographyValue as Record<string, unknown>)
+            : currentTypographyValue === undefined
+              ? {}
+              : { desktop: currentTypographyValue };
+        const nextValue =
+          state !== "normal" && _responsive
+            ? {
+                ...responsiveTypographyValue,
+                [device]: value,
+              }
+            : value;
+        const nextTypography = { ...typography, [key]: nextValue } as BuilderTypography;
+        if (state !== "normal") {
+          const interactionStates = resolvedStyles.interactionStates || {};
+          return {
+            ...node,
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              "interactionStates",
+              {
+                ...interactionStates,
+                [state]: {
+                  ...(interactionStates[state] || {}),
+                  typography: nextTypography,
+                },
+              },
+              device,
+            ),
+          };
+        }
         return {
           ...node,
           styles: setBuilderStyleForDevice(
@@ -6154,25 +6517,6 @@ export default function UniversalBuilder({ target }: Props) {
           [key]: value,
         },
       })),
-    );
-  };
-
-  const updateDynamicBinding = (
-    property: string,
-    binding: BuilderDynamicBinding | undefined,
-  ) => {
-    if (!selectedId) return;
-
-    commitRoot(
-      updateTree(layout.root, selectedId, (node) => {
-        const nextBindings = { ...(node.dynamicBindings || {}) };
-        if (binding) nextBindings[property] = binding;
-        else delete nextBindings[property];
-        return {
-          ...node,
-          dynamicBindings: Object.keys(nextBindings).length ? nextBindings : undefined,
-        };
-      }),
     );
   };
 
@@ -6729,12 +7073,10 @@ export default function UniversalBuilder({ target }: Props) {
     () =>
       BUILDER_WIDGET_CATEGORIES.map((category) => ({
         category,
-        widgets: BUILDER_WIDGETS.filter(
-          (widget) =>
-            widget.category === category &&
-            `${widget.label} ${widget.description}`
-              .toLowerCase()
-              .includes(widgetSearch.toLowerCase()),
+        widgets: getBuilderWidgetsByCategory(category).filter((widget) =>
+          `${widget.label} ${widget.description}`
+            .toLowerCase()
+            .includes(widgetSearch.toLowerCase()),
         ),
       })).filter((group) => group.widgets.length > 0),
     [widgetSearch],
@@ -6838,8 +7180,11 @@ export default function UniversalBuilder({ target }: Props) {
   };
 
   const inspectorTabs = isLayoutNode
-    ? (["layout", "content", "style", "advanced", "dynamic"] as const)
-    : (["content", "style", "advanced", "dynamic"] as const);
+    ? (["layout", "style", "advanced"] as const)
+    : (["content", "style", "advanced"] as const);
+  const activeInspectorTab =
+    inspectorTabs.find((tab) => tab === inspectorTab) ||
+    (isLayoutNode ? "layout" : "content");
 
   const selectedPadding = getResponsiveValue(selectedNode?.styles.padding, device);
   const selectedMargin = getResponsiveValue(selectedNode?.styles.margin, device);
@@ -7057,9 +7402,24 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "alert" && (
             <>
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
-              <Field label="Message"><textarea rows={4} value={String(node.props.message || "")} onChange={(event) => updateProps("message", event.target.value)} style={CONTROL_STYLE} /></Field>
-              <SelectControl label="Alert Type" value={String(node.props.alertType || "info")} options={[{ label: "Info", value: "info" }, { label: "Success", value: "success" }, { label: "Warning", value: "warning" }, { label: "Danger", value: "danger" }]} onChange={(value) => updateProps("alertType", value)} />
-              <Field label="Dismissible"><input type="checkbox" checked={Boolean(node.props.dismissible)} onChange={(event) => updateProps("dismissible", event.target.checked)} /></Field>
+              <Field label="Content"><textarea rows={4} value={String(node.props.message || "")} onChange={(event) => updateProps("message", event.target.value)} style={CONTROL_STYLE} /></Field>
+              <SelectControl label="Type" value={String(node.props.alertType || "info")} options={[{ label: "Info", value: "info" }, { label: "Success", value: "success" }, { label: "Warning", value: "warning" }, { label: "Danger", value: "danger" }]} onChange={(value) => updateProps("alertType", value)} />
+              <Field label="Dismiss Icon"><input type="checkbox" checked={node.props.dismissible !== false} onChange={(event) => updateProps("dismissible", event.target.checked)} /></Field>
+              {node.props.dismissible !== false ? (
+                <Field label="Icon">
+                  <button
+                    type="button"
+                    style={{ ...BUTTON_STYLE, width: "100%", justifyContent: "flex-start" }}
+                    onClick={() => setIconPickerTarget({ kind: "nodeProp", key: "dismissIcon", value: String(node.props.dismissIcon || "X") })}
+                  >
+                    {(() => {
+                      const IconPreview = themeIcons[String(node.props.dismissIcon || "X")];
+                      return IconPreview ? createElement(IconPreview, { size: 16 }) : <X size={16} />;
+                    })()}
+                    {String(themeIconLabels[String(node.props.dismissIcon || "X")] || node.props.dismissIcon || "X")}
+                  </button>
+                </Field>
+              ) : null}
             </>
           )}
 
@@ -7170,6 +7530,32 @@ export default function UniversalBuilder({ target }: Props) {
                   onChange={(value) => updateProps("content", value)}
                 />
               </Field>
+              <Field label="Drop Cap">
+                <input
+                  type="checkbox"
+                  checked={node.props.dropCap === true}
+                  onChange={(event) => updateProps("dropCap", event.target.checked)}
+                />
+              </Field>
+              <SelectControl
+                label="Columns"
+                value={String(deviceProps.textColumns || "")}
+                options={[
+                  { label: "Default", value: "" },
+                  ...Array.from({ length: 10 }, (_, index) => ({
+                    label: String(index + 1),
+                    value: String(index + 1),
+                  })),
+                ]}
+                onChange={(value) => updateResponsiveProp("textColumns", value)}
+              />
+              <RangeUnitControl
+                label="Columns Gap"
+                value={String(deviceProps.textColumnGap || "20px")}
+                onChange={(value) => updateResponsiveProp("textColumnGap", value)}
+                min={0}
+                max={100}
+              />
               <p style={{ margin: "-2px 0 12px", color: "#64748b", fontSize: 12, lineHeight: 1.5 }}>
                 Use the Code button in the editor toolbar to edit HTML. For widget-specific CSS, use Advanced â†’ Custom CSS; the selector is scoped to this widget.
               </p>
@@ -7691,10 +8077,35 @@ export default function UniversalBuilder({ target }: Props) {
 
           {node.type === "counter" && (
             <>
+              <TextControl label="Starting Number" type="number" value={String(node.props.start ?? 0)} onChange={(value) => updateProps("start", Number(value))} />
+              <TextControl label="Ending Number" type="number" value={String(node.props.end ?? 100)} onChange={(value) => updateProps("end", Number(value))} />
               <TextControl label="Prefix" value={String(node.props.prefix || "")} onChange={(value) => updateProps("prefix", value)} />
-              <TextControl label="End Value" type="number" value={String(node.props.end ?? 100)} onChange={(value) => updateProps("end", Number(value))} />
               <TextControl label="Suffix" value={String(node.props.suffix || "")} onChange={(value) => updateProps("suffix", value)} />
+              <TextControl label="Animation Duration (ms)" type="number" value={String(node.props.duration ?? 2000)} onChange={(value) => updateProps("duration", Math.max(100, Number(value) || 100))} />
+              <Field label="Thousand Separator">
+                <input type="checkbox" checked={node.props.thousandSeparator !== false && node.props.thousandSeparator !== "no"} onChange={(event) => updateProps("thousandSeparator", event.target.checked)} />
+              </Field>
+              {node.props.thousandSeparator !== false && node.props.thousandSeparator !== "no" ? (
+                <SelectControl
+                  label="Separator"
+                  value={String(node.props.thousandSeparatorChar || "")}
+                  options={[
+                    { label: "Default (Comma)", value: "" },
+                    { label: "Dot", value: "." },
+                    { label: "Space", value: " " },
+                    { label: "Underline", value: "_" },
+                    { label: "Apostrophe", value: "'" },
+                  ]}
+                  onChange={(value) => updateProps("thousandSeparatorChar", value)}
+                />
+              ) : null}
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
+              <SelectControl
+                label="Title HTML Tag"
+                value={String(node.props.titleTag || "div")}
+                options={["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].map((value) => ({ label: value.toUpperCase(), value }))}
+                onChange={(value) => updateProps("titleTag", value)}
+              />
             </>
           )}
 
@@ -7702,6 +8113,25 @@ export default function UniversalBuilder({ target }: Props) {
             <>
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
               <TextControl label="Percentage" type="number" value={String(node.props.percentage ?? 0)} onChange={(value) => updateProps("percentage", Number(value))} />
+              <SelectControl
+                label="Title HTML Tag"
+                value={String(node.props.titleTag || "span")}
+                options={["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].map((value) => ({ label: value.toUpperCase(), value }))}
+                onChange={(value) => updateProps("titleTag", value)}
+              />
+              <Field label="Display Title">
+                <input type="checkbox" checked={node.props.titleDisplay !== false} onChange={(event) => updateProps("titleDisplay", event.target.checked)} />
+              </Field>
+              <SelectControl
+                label="Type"
+                value={String(node.props.progressType || "")}
+                options={[{ label: "Default", value: "" }, ...["info", "success", "warning", "danger"].map((value) => ({ label: value[0].toUpperCase() + value.slice(1), value }))]}
+                onChange={(value) => updateProps("progressType", value)}
+              />
+              <Field label="Display Percentage">
+                <input type="checkbox" checked={node.props.displayPercentage !== false} onChange={(event) => updateProps("displayPercentage", event.target.checked)} />
+              </Field>
+              <TextControl label="Inner Text" value={String(node.props.innerText || "")} onChange={(value) => updateProps("innerText", value)} />
             </>
           )}
 
@@ -7709,6 +8139,14 @@ export default function UniversalBuilder({ target }: Props) {
             <>
               <TextControl label="Rating" type="number" value={String(node.props.rating ?? 5)} onChange={(value) => updateProps("rating", Math.max(0, Math.min(Number(node.props.maxRating ?? 5), Number(value) || 0)))} />
               <TextControl label="Maximum Rating" type="number" value={String(node.props.maxRating ?? 5)} onChange={(value) => updateProps("maxRating", Math.max(1, Math.min(10, Number(value) || 5)))} />
+              {node.type === "rating" ? (
+                <SelectControl
+                  label="Rating Icon"
+                  value={String(node.props.ratingIcon || "star")}
+                  options={[{ label: "Star", value: "star" }, { label: "Heart", value: "heart" }]}
+                  onChange={(value) => updateProps("ratingIcon", value)}
+                />
+              ) : null}
               {node.type === "star-rating" ? (
                 <>
                   <UnitControl label="Star Size" value={String(node.props.starSize || "20px")} onChange={(value) => updateProps("starSize", value)} allowAuto={false} />
@@ -8048,23 +8486,58 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "divider" && (
             <>
               <SelectControl
-                label="Divider Style"
+                label="Style"
                 value={String(node.props.style || "solid")}
-                options={["solid", "dashed", "dotted", "double"].map(
-                  (value) => ({
-                    label: value,
-                    value,
-                  }),
-                )}
+                options={["solid", "double", "dotted", "dashed"].map((value) => ({ label: value[0].toUpperCase() + value.slice(1), value }))}
                 onChange={(value) => updateProps("style", value)}
               />
-
               <UnitControl
-                label="Thickness"
-                value={String(deviceProps.thickness || "1px")}
-                onChange={(value) => updateResponsiveProp("thickness", value)}
+                label="Width"
+                value={String(deviceProps.width || "100%")}
+                onChange={(value) => updateResponsiveProp("width", value)}
                 allowAuto={false}
               />
+              <SegmentedControl
+                label="Alignment"
+                value={String(deviceProps.align || "center")}
+                options={[
+                  { label: "", value: "left", title: "Left", icon: "AlignLeft" },
+                  { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                  { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                ]}
+                onChange={(value) => updateResponsiveProp("align", value)}
+              />
+              <SegmentedControl
+                label="Add Element"
+                value={String(node.props.look || "line")}
+                options={[
+                  { label: "", value: "line", title: "None", icon: "Ban" },
+                  { label: "", value: "line_text", title: "Text", icon: "Type" },
+                  { label: "", value: "line_icon", title: "Icon", icon: "Star" },
+                ]}
+                onChange={(value) => updateProps("look", value)}
+              />
+              {node.props.look === "line_text" ? (
+                <>
+                  <TextControl label="Text" value={String(node.props.text || "Divider")} onChange={(value) => updateProps("text", value)} />
+                  <SelectControl label="HTML Tag" value={String(node.props.htmlTag || "span")} options={["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].map((value) => ({ label: value.toUpperCase(), value }))} onChange={(value) => updateProps("htmlTag", value)} />
+                </>
+              ) : null}
+              {node.props.look === "line_icon" ? (
+                <Field label="Icon">
+                  <button
+                    type="button"
+                    style={{ ...BUTTON_STYLE, width: "100%", justifyContent: "flex-start" }}
+                    onClick={() => setIconPickerTarget({ kind: "nodeProp", key: "iconName", value: String(node.props.iconName || "Star") })}
+                  >
+                    {(() => {
+                      const IconPreview = themeIcons[String(node.props.iconName || "Star")];
+                      return IconPreview ? createElement(IconPreview, { size: 16 }) : <X size={16} />;
+                    })()}
+                    {String(themeIconLabels[String(node.props.iconName || "Star")] || node.props.iconName || "Star")}
+                  </button>
+                </Field>
+              ) : null}
             </>
           )}
 
@@ -8546,17 +9019,17 @@ export default function UniversalBuilder({ target }: Props) {
                             value={String(button.width || "240px")}
                             onChange={(value) => updateSlideButton(slideIndex, buttonIndex, "width", value)}
                           />
-                          {renderVisualStateControl(false)}
+                          {renderSpecialStateControl("sliderButtons", false)}
                           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                             <ColorControl
                               label="Button Background"
-                              value={String(visualState === "hover" ? button.hoverBackgroundColor || "#164a7e" : button.backgroundColor || "#0c2f55")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, visualState === "hover" ? "hoverBackgroundColor" : "backgroundColor", value)}
+                              value={String(getSpecialStyleState("sliderButtons") === "hover" ? button.hoverBackgroundColor || "#164a7e" : button.backgroundColor || "#0c2f55")}
+                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, getSpecialStyleState("sliderButtons") === "hover" ? "hoverBackgroundColor" : "backgroundColor", value)}
                             />
                             <ColorControl
                               label="Button Text Color"
-                              value={String(visualState === "hover" ? button.hoverTextColor || "#ffffff" : button.textColor || "#ffffff")}
-                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, visualState === "hover" ? "hoverTextColor" : "textColor", value)}
+                              value={String(getSpecialStyleState("sliderButtons") === "hover" ? button.hoverTextColor || "#ffffff" : button.textColor || "#ffffff")}
+                              onChange={(value) => updateSlideButton(slideIndex, buttonIndex, getSpecialStyleState("sliderButtons") === "hover" ? "hoverTextColor" : "textColor", value)}
                             />
                           </div>
                           <Field label="Button Icon Image">
@@ -8898,6 +9371,22 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <>
+        <ControlGroup title="General" defaultOpen>
+          <TextControl
+            label="Element Name"
+            value={node.label}
+            onChange={updateLabel}
+          />
+          <SelectControl
+            label="HTML Tag"
+            value={String(node.advanced?.htmlTag || (node.type === "section" ? "section" : "div"))}
+            options={["section", "div", "header", "footer", "nav", "main", "article", "aside"].map((value) => ({
+              label: value,
+              value,
+            }))}
+            onChange={(value) => updateAdvanced("htmlTag", value)}
+          />
+        </ControlGroup>
         {/* BUILDER_LIST_LAYOUT_V6_2: layout background color is responsive and stored with the node background. */}
         <ControlGroup title="Background" defaultOpen>
           <ColorControl
@@ -9296,16 +9785,50 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
-  const renderVisualStateControl = (includeActive: boolean) => (
-    <SegmentedControl
-      label="Style State"
-      value={visualState === "active" && !includeActive ? "normal" : visualState}
+  const getStyleGroupState = (group: string) =>
+    styleGroupStates[group] || "normal";
+
+  const getSpecialStyleState = (group: string) => {
+    const state = specialStyleStates[group] || "normal";
+    return group === "menu" || state !== "active" ? state : "normal";
+  };
+
+  const renderStyleStateControl = (group: string) => (
+    <StyleStateTabs
+      label={group}
+      value={getStyleGroupState(group)}
+      options={[
+        { label: "Normal", value: "normal" },
+        { label: "Hover", value: "hover" },
+      ]}
+      onChange={(value) =>
+        setStyleGroupStates((current) => ({
+          ...current,
+          [group]: value as "normal" | "hover",
+        }))
+      }
+    />
+  );
+
+  const renderSpecialStateControl = (group: string, includeActive: boolean) => (
+    <StyleStateTabs
+      label={group}
+      value={
+        getSpecialStyleState(group) === "active" && !includeActive
+          ? "normal"
+          : getSpecialStyleState(group)
+      }
       options={[
         { label: "Normal", value: "normal" },
         { label: "Hover", value: "hover" },
         ...(includeActive ? [{ label: "Active", value: "active" }] : []),
       ]}
-      onChange={(value) => setVisualState(value as "normal" | "hover" | "active")}
+      onChange={(value) =>
+        setSpecialStyleStates((current) => ({
+          ...current,
+          [group]: value as "normal" | "hover" | "active",
+        }))
+      }
     />
   );
 
@@ -9315,28 +9838,51 @@ export default function UniversalBuilder({ target }: Props) {
     const node = selectedNode;
     const deviceProps = resolveBuilderProps(node.props, device);
     const resolvedNodeStyles = resolveBuilderStyles(node.styles, device);
-    const isHoverStyle = visualState === "hover";
-    const isActiveMenuStyle = node.type === "menu" && visualState === "active";
-    const supportsActiveState = node.type === "menu" || node.type === "tabs" || node.type === "post-tabs";
-    const isActiveStyleState = supportsActiveState && visualState === "active";
-    const tabColorKey = visualState === "hover"
+    const textColorState = getStyleGroupState("textColor");
+    const backgroundState = getStyleGroupState("background");
+    const typographyState = getStyleGroupState("typography");
+    const borderState = getStyleGroupState("border");
+    const shadowState = getStyleGroupState("shadow");
+    const opacityState = getStyleGroupState("opacity");
+    const filtersState = getStyleGroupState("filters");
+    const menuVisualState = getSpecialStyleState("menu");
+    const tabsVisualState = getSpecialStyleState("tabs");
+    const isActiveMenuStyle = menuVisualState === "active";
+    const isHoverStyle = backgroundState === "hover";
+    const canEditBackgroundMedia =
+      backgroundState === "normal" || backgroundState === "hover";
+    const tabColorKey = tabsVisualState === "hover"
       ? "tabHoverColor"
-      : visualState === "active"
+      : tabsVisualState === "active"
         ? "tabActiveColor"
         : "tabNormalColor";
-    const tabBackgroundKey = visualState === "hover"
+    const tabBackgroundKey = tabsVisualState === "hover"
       ? "tabHoverBackground"
-      : visualState === "active"
+      : tabsVisualState === "active"
         ? "tabActiveBackground"
         : "tabNormalBackground";
+    const backgroundInteraction =
+      backgroundState === "normal"
+        ? undefined
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            backgroundState,
+          ).background;
+    const borderInteraction =
+      borderState === "normal"
+        ? undefined
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            borderState,
+          ).border;
     const background =
-      isHoverStyle
-        ? resolvedNodeStyles.backgroundHover || {}
-        : resolvedNodeStyles.background || {};
+      backgroundState === "normal"
+        ? resolvedNodeStyles.background || {}
+        : backgroundInteraction || {};
     const border =
-      isHoverStyle
-        ? resolvedNodeStyles.borderHover || {}
-        : resolvedNodeStyles.border || {};
+      borderState === "normal"
+        ? resolvedNodeStyles.border || {}
+        : borderInteraction || {};
     const updateCurrentBackground = (
       key: keyof BuilderBackground,
       value: unknown,
@@ -9358,10 +9904,61 @@ export default function UniversalBuilder({ target }: Props) {
     };
 
     const gradient = background.gradient || {};
+    const textColorStyle =
+      textColorState === "normal"
+        ? resolvedNodeStyles.color
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            textColorState,
+          ).color;
     const currentTextColor = getResponsiveScalar(
-      isHoverStyle ? resolvedNodeStyles.colorHover : resolvedNodeStyles.color,
+      textColorStyle,
       device,
     );
+    const typographyStyle =
+      typographyState === "normal"
+        ? resolvedNodeStyles.typography || {}
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            typographyState,
+          ).typography || {};
+    const opacityStyle =
+      opacityState === "normal"
+        ? resolvedNodeStyles.opacity
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            opacityState,
+          ).opacity;
+    const filtersStyle =
+      filtersState === "normal"
+        ? resolvedNodeStyles.filters
+        : resolveBuilderStyleInteraction(
+            resolvedNodeStyles,
+            filtersState,
+          ).filters;
+    const updateCurrentFilters = (
+      filter: keyof NonNullable<BuilderStyle["filters"]>,
+      value: string,
+    ) => {
+      const current =
+        filtersState === "normal"
+          ? resolvedNodeStyles.filters
+          : resolveBuilderStyleInteraction(
+              resolvedNodeStyles,
+              filtersState,
+            ).filters || {};
+      const next = {
+        ...(current || {}),
+        [filter]: value === "" ? undefined : Number(value),
+      };
+      if (filtersState === "normal") updateSimpleStyle("filters", next);
+      else updateInteractionStyle(filtersState, "filters", next);
+    };
+    const updateCurrentOpacity = (value: number) => {
+      if (opacityState === "normal") updateSimpleStyle("opacity", value);
+      else if (opacityState === "hover") updateSimpleStyle("opacityHover", value);
+      else updateInteractionStyle(opacityState, "opacity", value);
+    };
     const menuStyleKey = menuItemScope === "submenu" ? "submenuItemStyles" : "menuItemStyles";
     const menuStyles = deviceProps[menuStyleKey] && typeof deviceProps[menuStyleKey] === "object"
       ? deviceProps[menuStyleKey] as Record<string, Record<string, Record<string, unknown>>>
@@ -9377,14 +9974,14 @@ export default function UniversalBuilder({ target }: Props) {
         },
       ]),
     ) as Record<string, Record<string, unknown>>;
-    const activeMenuItemStyle = menuDevice[visualState] || {};
+    const activeMenuItemStyle = menuDevice[menuVisualState] || {};
     const updateMenuItemStyle = (key: "color" | "backgroundColor" | "iconColor" | "backgroundGradient", value: unknown) => {
       const next = {
         ...menuStyles,
         [device]: {
           ...rawMenuDevice,
-          [visualState]: {
-            ...(rawMenuDevice[visualState] || {}),
+          [menuVisualState]: {
+            ...(rawMenuDevice[menuVisualState] || {}),
             [key]: value,
           },
         },
@@ -9393,14 +9990,8 @@ export default function UniversalBuilder({ target }: Props) {
     };
 
     if (isImageNode) {
-      const currentOpacity =
-        visualState === "hover"
-          ? node.styles.opacityHover
-          : node.styles.opacity;
-
       return (
         <>
-          {renderVisualStateControl(false)}
           <ControlGroup title="Image" defaultOpen>
             <SegmentedControl
               label="Alignment"
@@ -9450,24 +10041,21 @@ export default function UniversalBuilder({ target }: Props) {
               ].map((value) => ({ label: value, value }))}
               onChange={(value) => updateResponsiveProp("objectPosition", value)}
             />
+            {renderStyleStateControl("opacity")}
             <Field label="Opacity">
               <input
                 type="range"
                 min="0"
                 max="1"
                 step="0.05"
-                value={String(currentOpacity ?? 1)}
-                onChange={(event) =>
-                  updateSimpleStyle(
-                    visualState === "hover" ? "opacityHover" : "opacity",
-                    Number(event.target.value),
-                  )
-                }
+                value={String(opacityStyle ?? 1)}
+                onChange={(event) => updateCurrentOpacity(Number(event.target.value))}
                 style={{ width: "100%" }}
               />
             </Field>
           </ControlGroup>
           <ControlGroup title="CSS Filters" defaultOpen={false}>
+            {renderStyleStateControl("filters")}
             {(
               [
                 "blur",
@@ -9483,15 +10071,8 @@ export default function UniversalBuilder({ target }: Props) {
               <TextControl
                 key={filter}
                 label={filter}
-                value={String(node.styles.filters?.[filter] ?? "")}
-                onChange={(value) => {
-                  const currentFilters = node.styles.filters || {};
-
-                  updateSimpleStyle("filters", {
-                    ...currentFilters,
-                    [filter]: value === "" ? undefined : Number(value),
-                  });
-                }}
+                value={String(filtersStyle?.[filter] ?? "")}
+                onChange={(value) => updateCurrentFilters(filter, value)}
                 type="number"
               />
             ))}
@@ -9502,7 +10083,6 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <>
-        {renderVisualStateControl(supportsActiveState)}
         {node.type === "video" ? (
           <ControlGroup title="Video Player Styling" defaultOpen>
             <SelectControl
@@ -9528,6 +10108,7 @@ export default function UniversalBuilder({ target }: Props) {
         {node.type === "menu" ? (
           <>
             <ControlGroup title="Navigation Menu Item Colors" defaultOpen>
+              {renderSpecialStateControl("menu", true)}
               <p style={{ color: "#64748b", fontSize: 12, margin: "0 0 8px", lineHeight: 1.5 }}>
                 Select Desktop, Tablet or Mobile in the Builder toolbar. Main-menu and submenu states are independent for each device.
               </p>
@@ -9604,18 +10185,18 @@ export default function UniversalBuilder({ target }: Props) {
               <ControlGroup title="Mobile Menu Toggle & Icons">
                 <ColorControl
                   label="Toggle Icon Color"
-                  value={String(visualState === "hover" ? deviceProps.toggleHoverIconColor || "#3984e8" : deviceProps.iconColor || "#0c2f55")}
-                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "toggleHoverIconColor" : "iconColor", value)}
+                  value={String(menuVisualState === "hover" ? deviceProps.toggleHoverIconColor || "#3984e8" : deviceProps.iconColor || "#0c2f55")}
+                  onChange={(value) => updateResponsiveProp(menuVisualState === "hover" ? "toggleHoverIconColor" : "iconColor", value)}
                 />
                 <ColorControl
                   label="Toggle Background Color"
-                  value={String(visualState === "hover" ? deviceProps.toggleHoverBackgroundColor || "transparent" : deviceProps.toggleBackgroundColor || "transparent")}
-                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "toggleHoverBackgroundColor" : "toggleBackgroundColor", value)}
+                  value={String(menuVisualState === "hover" ? deviceProps.toggleHoverBackgroundColor || "transparent" : deviceProps.toggleBackgroundColor || "transparent")}
+                  onChange={(value) => updateResponsiveProp(menuVisualState === "hover" ? "toggleHoverBackgroundColor" : "toggleBackgroundColor", value)}
                 />
                 <ColorControl
                   label="Close Icon Color"
-                  value={String(visualState === "hover" ? deviceProps.closeIconHoverColor || "#3984e8" : deviceProps.closeIconColor || deviceProps.iconColor || "#0c2f55")}
-                  onChange={(value) => updateResponsiveProp(visualState === "hover" ? "closeIconHoverColor" : "closeIconColor", value)}
+                  value={String(menuVisualState === "hover" ? deviceProps.closeIconHoverColor || "#3984e8" : deviceProps.closeIconColor || deviceProps.iconColor || "#0c2f55")}
+                  onChange={(value) => updateResponsiveProp(menuVisualState === "hover" ? "closeIconHoverColor" : "closeIconColor", value)}
                 />
               </ControlGroup>
             ) : null}
@@ -9683,14 +10264,15 @@ export default function UniversalBuilder({ target }: Props) {
           </>
         ) : null}                {(node.type === "tabs" || node.type === "post-tabs") ? (
           <ControlGroup title="Tabs Styling" defaultOpen>
+            {renderSpecialStateControl("tabs", false)}
             <ColorControl
               label="Tab Text Color"
-              value={String(deviceProps[tabColorKey] || (visualState === "active" ? "#ffffff" : "#334155"))}
+              value={String(deviceProps[tabColorKey] || (tabsVisualState === "active" ? "#ffffff" : "#334155"))}
               onChange={(value) => updateResponsiveProp(tabColorKey, value)}
             />
             <ColorControl
               label="Tab Background"
-              value={String(deviceProps[tabBackgroundKey] || (visualState === "active" ? "#0c2f55" : "#f1f5f9"))}
+              value={String(deviceProps[tabBackgroundKey] || (tabsVisualState === "active" ? "#0c2f55" : "#f1f5f9"))}
               onChange={(value) => updateResponsiveProp(tabBackgroundKey, value)}
             />
             {node.type === "tabs" ? (
@@ -9757,26 +10339,75 @@ export default function UniversalBuilder({ target }: Props) {
             <UnitControl label="Box Radius" value={String(deviceProps.boxRadius || "8px")} onChange={(value) => updateResponsiveProp("boxRadius", value)} allowAuto={false} />
           </ControlGroup>
         ) : null}
+        <ControlGroup title="Opacity">
+          {renderStyleStateControl("opacity")}
+          <Field label="Opacity">
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={String(opacityStyle ?? 1)}
+              onChange={(event) =>
+                updateCurrentOpacity(Number(event.target.value))
+              }
+              style={{ width: "100%" }}
+            />
+          </Field>
+        </ControlGroup>
+        <ControlGroup title="CSS Filters">
+          {renderStyleStateControl("filters")}
+          {(
+            [
+              "blur",
+              "brightness",
+              "contrast",
+              "saturation",
+              "hue",
+              "grayscale",
+              "sepia",
+              "invert",
+            ] as const
+          ).map((filter) => (
+            <TextControl
+              key={filter}
+              label={filter}
+              value={String(filtersStyle?.[filter] ?? "")}
+              onChange={(value) => updateCurrentFilters(filter, value)}
+              type="number"
+            />
+          ))}
+        </ControlGroup>
         {!["menu", "tabs", "post-tabs"].includes(node.type) ? (
           <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
+            {renderStyleStateControl("textColor")}
             <ColorControl
               label="Text Color"
-              value={String(currentTextColor || "#334155")}
-              onChange={(value) => updateResponsiveStyle(isHoverStyle ? "colorHover" : "color", value)}
+              value={String(
+                currentTextColor ??
+                  (textColorState === "normal" ? "#334155" : ""),
+              )}
+              onChange={(value) => {
+                if (textColorState === "normal") {
+                  updateResponsiveStyle("color", value);
+                } else {
+                  updateResponsiveStyle("colorHover", value);
+                }
+              }}
             />
           </ControlGroup>
         ) : null}
 
-        {!isActiveStyleState ? (
         <ControlGroup title="Background">
+          {renderStyleStateControl("background")}
           <SelectControl
             label="Background Type"
             value={String(background.type || "classic")}
             options={[
               { label: "Classic", value: "classic" },
               { label: "Gradient", value: "gradient" },
-              { label: "Image", value: "image" },
-              ...(LAYOUT_TYPES.has(node.type) && !isHoverStyle && !isActiveMenuStyle
+              ...(canEditBackgroundMedia ? [{ label: "Image", value: "image" }] : []),
+              ...(canEditBackgroundMedia && LAYOUT_TYPES.has(node.type) && !isHoverStyle
                 ? [
                     { label: "Video", value: "video" },
                     { label: "Slideshow", value: "slideshow" },
@@ -9845,7 +10476,7 @@ export default function UniversalBuilder({ target }: Props) {
             </>
           )}
 
-          {background.type === "image" && (
+          {canEditBackgroundMedia && background.type === "image" && (
             <>
               <button
                 type="button"
@@ -10011,7 +10642,7 @@ export default function UniversalBuilder({ target }: Props) {
             </>
           )}
 
-          {background.type === "slideshow" && LAYOUT_TYPES.has(node.type) ? (
+          {canEditBackgroundMedia && background.type === "slideshow" && LAYOUT_TYPES.has(node.type) ? (
             <>
               {(background.slideshow || []).map((slide, index) => (
                 <div
@@ -10108,7 +10739,7 @@ export default function UniversalBuilder({ target }: Props) {
             </>
           ) : null}
 
-          {background.type === "video" ? (
+          {canEditBackgroundMedia && background.type === "video" ? (
             <div>
               <TextControl
                 label="Background Video URL"
@@ -10152,13 +10783,13 @@ export default function UniversalBuilder({ target }: Props) {
             </div>
           ) : null}
         </ControlGroup>
-        ) : null}
 
         <ControlGroup title="Typography">
+          {renderStyleStateControl("typography")}
           <SelectControl
             label="Global Font Token"
             value={
-              resolvedNodeStyles.typography?.fontFamily
+              typographyStyle.fontFamily
                 ?.match(/^var\(--builder-font-([a-zA-Z0-9_-]+)\)$/)?.[1] || ""
             }
             options={[
@@ -10178,16 +10809,20 @@ export default function UniversalBuilder({ target }: Props) {
                 ...(token?.size ? { fontSize: { desktop: `var(--builder-font-size-${value})` } } : {}),
                 ...(token?.lineHeight ? { lineHeight: `var(--builder-font-line-height-${value})` } : {}),
               };
-              commitRoot(updateTree(layout.root, selectedId, (currentNode) => ({
-                ...currentNode,
-                styles: setBuilderStyleForDevice(currentNode.styles, "typography", nextTypography, device),
-              })));
+              if (typographyState === "normal") {
+                commitRoot(updateTree(layout.root, selectedId, (currentNode) => ({
+                  ...currentNode,
+                  styles: setBuilderStyleForDevice(currentNode.styles, "typography", nextTypography, device),
+                })));
+              } else {
+                updateInteractionStyle(typographyState, "typography", nextTypography);
+              }
             }}
           />
           <TextControl
             label="Google Font Family"
-            value={String(resolvedNodeStyles.typography?.fontFamily || "")}
-            onChange={(value) => updateTypography("fontFamily", value)}
+            value={String(typographyStyle.fontFamily || "")}
+            onChange={(value) => updateTypography("fontFamily", value, false, typographyState)}
             placeholder="Choose or enter a Google Font"
             list="builder-google-fonts"
           />
@@ -10195,16 +10830,16 @@ export default function UniversalBuilder({ target }: Props) {
           <UnitControl
             label="Font Size"
             value={String(
-              getResponsiveValue(node.styles.typography?.fontSize, device) ||
+              getResponsiveValue(typographyStyle.fontSize, device) ||
                 "",
             )}
-            onChange={(value) => updateTypography("fontSize", value, true)}
+            onChange={(value) => updateTypography("fontSize", value, true, typographyState)}
             allowAuto={false}
           />
 
           <SelectControl
             label="Font Weight"
-            value={String(node.styles.typography?.fontWeight || "400")}
+            value={String(typographyStyle.fontWeight || "400")}
             options={[
               "100",
               "200",
@@ -10219,69 +10854,69 @@ export default function UniversalBuilder({ target }: Props) {
               label: value,
               value,
             }))}
-            onChange={(value) => updateTypography("fontWeight", value)}
+            onChange={(value) => updateTypography("fontWeight", value, false, typographyState)}
           />
 
           <UnitControl
             label="Line Height"
-            value={String(node.styles.typography?.lineHeight || "")}
-            onChange={(value) => updateTypography("lineHeight", value)}
+            value={String(typographyStyle.lineHeight || "")}
+            onChange={(value) => updateTypography("lineHeight", value, false, typographyState)}
             allowAuto={false}
             allowUnitless
           />
 
           <UnitControl
             label="Letter Spacing"
-            value={String(node.styles.typography?.letterSpacing || "")}
-            onChange={(value) => updateTypography("letterSpacing", value)}
+            value={String(typographyStyle.letterSpacing || "")}
+            onChange={(value) => updateTypography("letterSpacing", value, false, typographyState)}
             allowAuto={false}
           />
 
           <UnitControl
             label="Word Spacing"
-            value={String(node.styles.typography?.wordSpacing || "")}
-            onChange={(value) => updateTypography("wordSpacing", value)}
+            value={String(typographyStyle.wordSpacing || "")}
+            onChange={(value) => updateTypography("wordSpacing", value, false, typographyState)}
             allowAuto={false}
           />
 
           <SelectControl
             label="Transform"
-            value={String(node.styles.typography?.textTransform || "none")}
+            value={String(typographyStyle.textTransform || "none")}
             options={["none", "uppercase", "lowercase", "capitalize"].map(
               (value) => ({
                 label: value,
                 value,
               }),
             )}
-            onChange={(value) => updateTypography("textTransform", value)}
+            onChange={(value) => updateTypography("textTransform", value, false, typographyState)}
           />
 
           <SelectControl
             label="Font Style"
-            value={String(node.styles.typography?.fontStyle || "normal")}
+            value={String(typographyStyle.fontStyle || "normal")}
             options={["normal", "italic", "oblique"].map((value) => ({
               label: value,
               value,
             }))}
-            onChange={(value) => updateTypography("fontStyle", value)}
+            onChange={(value) => updateTypography("fontStyle", value, false, typographyState)}
           />
 
           <SelectControl
             label="Decoration"
-            value={String(node.styles.typography?.textDecoration || "none")}
+            value={String(typographyStyle.textDecoration || "none")}
             options={["none", "underline", "overline", "line-through"].map(
               (value) => ({
                 label: value,
                 value,
               }),
             )}
-            onChange={(value) => updateTypography("textDecoration", value)}
+            onChange={(value) => updateTypography("textDecoration", value, false, typographyState)}
           />
 
           <SegmentedControl
             label="Text Alignment"
             value={String(
-              getResponsiveValue(node.styles.typography?.textAlign, device) ||
+              getResponsiveValue(typographyStyle.textAlign, device) ||
                 "left",
             )}
             options={[
@@ -10290,24 +10925,31 @@ export default function UniversalBuilder({ target }: Props) {
               { label: "", value: "right", title: "Right", icon: "AlignRight" },
               { label: "", value: "justify", title: "Justify", icon: "AlignJustify" },
             ]}
-            onChange={(value) => updateTypography("textAlign", value, true)}
+            onChange={(value) => updateTypography("textAlign", value, true, typographyState)}
           />
 
           <TextControl
             label="Text Shadow CSS"
-            value={String(node.styles.typography?.textShadow || "")}
-            onChange={(value) => updateTypography("textShadow", value)}
+            value={String(typographyStyle.textShadow || "")}
+            onChange={(value) => updateTypography("textShadow", value, false, typographyState)}
             placeholder="0 2px 4px rgba(0,0,0,.2)"
           />
           <TextControl
             label="Text Stroke CSS"
-            value={String(node.styles.typography?.textStroke || "")}
-            onChange={(value) => updateTypography("textStroke", value)}
+            value={String(typographyStyle.textStroke || "")}
+            onChange={(value) => updateTypography("textStroke", value, false, typographyState)}
             placeholder="1px #000000"
           />
           <SelectControl
             label="Blend Mode"
-            value={String(node.styles.blendMode || "normal")}
+            value={String(
+              typographyState === "normal"
+                ? resolvedNodeStyles.blendMode || "normal"
+                : resolveBuilderStyleInteraction(
+                    resolvedNodeStyles,
+                    typographyState,
+                  ).blendMode || "normal",
+            )}
             options={[
               "normal",
               "multiply",
@@ -10324,12 +10966,250 @@ export default function UniversalBuilder({ target }: Props) {
               "color",
               "luminosity",
             ].map((value) => ({ label: value, value }))}
-            onChange={(value) => updateSimpleStyle("blendMode", value)}
+            onChange={(value) =>
+              typographyState === "normal"
+                ? updateSimpleStyle("blendMode", value)
+                : updateInteractionStyle(typographyState, "blendMode", value)
+            }
           />
         </ControlGroup>
 
-        {!isActiveStyleState ? (
+        {node.type === "text" ? (
+          <ControlGroup title="Text Editor">
+            <UnitControl
+              label="Paragraph Spacing"
+              value={String(deviceProps.paragraphSpacing || "16px")}
+              onChange={(value) => updateResponsiveProp("paragraphSpacing", value)}
+              allowAuto={false}
+            />
+            {renderStyleStateControl("textLinks")}
+            <ColorControl
+              label={getStyleGroupState("textLinks") === "hover" ? "Hover Link Color" : "Link Color"}
+              value={String(
+                getStyleGroupState("textLinks") === "hover"
+                  ? deviceProps.linkHoverColor || ""
+                  : deviceProps.linkColor || "",
+              )}
+              onChange={(value) =>
+                updateResponsiveProp(
+                  getStyleGroupState("textLinks") === "hover" ? "linkHoverColor" : "linkColor",
+                  value,
+                )
+              }
+            />
+            {getStyleGroupState("textLinks") === "hover" ? (
+              <TextControl
+                label="Transition Duration"
+                value={String(deviceProps.linkHoverTransitionDuration || "0s")}
+                onChange={(value) => updateResponsiveProp("linkHoverTransitionDuration", value)}
+                placeholder="0.3s"
+              />
+            ) : null}
+          </ControlGroup>
+        ) : null}
+
+        {node.type === "text" && node.props.dropCap === true ? (
+          <ControlGroup title="Drop Cap" defaultOpen>
+            <SelectControl
+              label="View"
+              value={String(node.props.dropCapView || "default")}
+              options={[
+                { label: "Default", value: "default" },
+                { label: "Stacked", value: "stacked" },
+                { label: "Framed", value: "framed" },
+              ]}
+              onChange={(value) => updateProps("dropCapView", value)}
+            />
+            <ColorControl
+              label="Primary Color"
+              value={String(node.props.dropCapPrimaryColor || "#3984e8")}
+              onChange={(value) => updateProps("dropCapPrimaryColor", value)}
+            />
+            {node.props.dropCapView !== "default" ? (
+              <ColorControl
+                label="Secondary Color"
+                value={String(node.props.dropCapSecondaryColor || "#ffffff")}
+                onChange={(value) => updateProps("dropCapSecondaryColor", value)}
+              />
+            ) : null}
+            <TextControl
+              label="Text Shadow CSS"
+              value={String(node.props.dropCapTextShadow || "")}
+              onChange={(value) => updateProps("dropCapTextShadow", value)}
+              placeholder="0 1px 2px rgba(0,0,0,.2)"
+            />
+            {node.props.dropCapView !== "default" ? (
+              <UnitControl
+                label="Size"
+                value={String(node.props.dropCapSize || "5px")}
+                onChange={(value) => updateProps("dropCapSize", value)}
+                allowAuto={false}
+              />
+            ) : null}
+            <UnitControl
+              label="Space"
+              value={String(node.props.dropCapSpace || "10px")}
+              onChange={(value) => updateProps("dropCapSpace", value)}
+              allowAuto={false}
+            />
+            {node.props.dropCapView !== "default" ? (
+              <UnitControl
+                label="Border Radius"
+                value={String(node.props.dropCapBorderRadius || "0%")}
+                onChange={(value) => updateProps("dropCapBorderRadius", value)}
+                allowAuto={false}
+              />
+            ) : null}
+            {node.props.dropCapView === "framed" ? (
+              <>
+                <UnitControl label="Border Width Top" value={String(node.props.dropCapBorderTop || "0px")} onChange={(value) => updateProps("dropCapBorderTop", value)} allowAuto={false} />
+                <UnitControl label="Border Width Right" value={String(node.props.dropCapBorderRight || "0px")} onChange={(value) => updateProps("dropCapBorderRight", value)} allowAuto={false} />
+                <UnitControl label="Border Width Bottom" value={String(node.props.dropCapBorderBottom || "0px")} onChange={(value) => updateProps("dropCapBorderBottom", value)} allowAuto={false} />
+                <UnitControl label="Border Width Left" value={String(node.props.dropCapBorderLeft || "0px")} onChange={(value) => updateProps("dropCapBorderLeft", value)} allowAuto={false} />
+              </>
+            ) : null}
+            <ControlGroup title="Typography">
+              <TextControl label="Font Family" value={String(node.props.dropCapFontFamily || "")} onChange={(value) => updateProps("dropCapFontFamily", value)} placeholder="Inherit" />
+              <UnitControl label="Font Size" value={String(node.props.dropCapFontSize || "3.5em")} onChange={(value) => updateProps("dropCapFontSize", value)} allowAuto={false} />
+              <SelectControl label="Font Weight" value={String(node.props.dropCapFontWeight || "700")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("dropCapFontWeight", value)} />
+              <SelectControl label="Font Style" value={String(node.props.dropCapFontStyle || "normal")} options={["normal", "italic", "oblique"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("dropCapFontStyle", value)} />
+              <UnitControl label="Line Height" value={String(node.props.dropCapLineHeight || "0.8")} onChange={(value) => updateProps("dropCapLineHeight", value)} allowAuto={false} allowUnitless />
+              <SelectControl label="Transform" value={String(node.props.dropCapTextTransform || "none")} options={["none", "uppercase", "lowercase", "capitalize"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("dropCapTextTransform", value)} />
+              <SelectControl label="Decoration" value={String(node.props.dropCapTextDecoration || "none")} options={["none", "underline", "overline", "line-through"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("dropCapTextDecoration", value)} />
+            </ControlGroup>
+          </ControlGroup>
+        ) : null}
+
+        {node.type === "divider" ? (
+          <>
+            <ControlGroup title="Divider" defaultOpen>
+              <ColorControl label="Color" value={String(deviceProps.color || "#e2e8f0")} onChange={(value) => updateResponsiveProp("color", value)} />
+              <UnitControl label="Weight" value={String(deviceProps.weight || deviceProps.thickness || "1px")} onChange={(value) => updateResponsiveProp("weight", value)} allowAuto={false} />
+              <UnitControl label="Gap" value={String(deviceProps.gap || "15px")} onChange={(value) => updateResponsiveProp("gap", value)} allowAuto={false} />
+            </ControlGroup>
+            {node.props.look === "line_text" ? (
+              <ControlGroup title="Text">
+                <SegmentedControl label="Position" value={String(deviceProps.textAlign || "center")} options={[{ label: "", value: "left", title: "Left", icon: "AlignLeft" }, { label: "", value: "center", title: "Center", icon: "AlignCenter" }, { label: "", value: "right", title: "Right", icon: "AlignRight" }]} onChange={(value) => updateResponsiveProp("textAlign", value)} />
+                <UnitControl label="Spacing" value={String(deviceProps.textSpacing || "12px")} onChange={(value) => updateResponsiveProp("textSpacing", value)} allowAuto={false} />
+                <TextControl label="Font Family" value={String(deviceProps.textFontFamily || "")} onChange={(value) => updateResponsiveProp("textFontFamily", value)} placeholder="Inherit" />
+                <UnitControl label="Font Size" value={String(deviceProps.textFontSize || "")} onChange={(value) => updateResponsiveProp("textFontSize", value)} allowAuto={false} />
+                <SelectControl label="Font Weight" value={String(deviceProps.textFontWeight || "400")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("textFontWeight", value)} />
+                <SelectControl label="Font Style" value={String(node.props.textFontStyle || "normal")} options={["normal", "italic", "oblique"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("textFontStyle", value)} />
+                <UnitControl label="Line Height" value={String(deviceProps.textLineHeight || "")} onChange={(value) => updateResponsiveProp("textLineHeight", value)} allowAuto={false} allowUnitless />
+                <UnitControl label="Letter Spacing" value={String(deviceProps.textLetterSpacing || "")} onChange={(value) => updateResponsiveProp("textLetterSpacing", value)} allowAuto={false} />
+                <SelectControl label="Transform" value={String(node.props.textTransform || "none")} options={["none", "uppercase", "lowercase", "capitalize"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("textTransform", value)} />
+                <SelectControl label="Decoration" value={String(node.props.textDecoration || "none")} options={["none", "underline", "overline", "line-through"].map((value) => ({ label: value, value }))} onChange={(value) => updateProps("textDecoration", value)} />
+                <ColorControl label="Text Stroke Color" value={String(deviceProps.textStrokeColor || "#334155")} onChange={(value) => updateResponsiveProp("textStrokeColor", value)} />
+                <UnitControl label="Text Stroke Width" value={String(deviceProps.textStrokeWidth || "0px")} onChange={(value) => updateResponsiveProp("textStrokeWidth", value)} allowAuto={false} />
+                <TextControl label="Text Shadow CSS" value={String(deviceProps.textShadow || "")} onChange={(value) => updateResponsiveProp("textShadow", value)} placeholder="0 1px 2px rgba(0,0,0,.2)" />
+              </ControlGroup>
+            ) : null}
+            {node.props.look === "line_icon" ? (
+              <ControlGroup title="Icon">
+                <SelectControl label="View" value={String(node.props.iconView || "default")} options={[{ label: "Default", value: "default" }, { label: "Stacked", value: "stacked" }, { label: "Framed", value: "framed" }]} onChange={(value) => updateProps("iconView", value)} />
+                <UnitControl label="Size" value={String(deviceProps.iconSize || "16px")} onChange={(value) => updateResponsiveProp("iconSize", value)} allowAuto={false} />
+                {node.props.iconView !== "default" ? <UnitControl label="Padding" value={String(deviceProps.iconPadding || "0px")} onChange={(value) => updateResponsiveProp("iconPadding", value)} allowAuto={false} /> : null}
+                <ColorControl label="Primary Color" value={String(deviceProps.iconPrimaryColor || "#334155")} onChange={(value) => updateResponsiveProp("iconPrimaryColor", value)} />
+                {node.props.iconView !== "default" ? <ColorControl label="Secondary Color" value={String(deviceProps.iconSecondaryColor || "#ffffff")} onChange={(value) => updateResponsiveProp("iconSecondaryColor", value)} /> : null}
+                <SegmentedControl label="Position" value={String(node.props.iconAlign || "center")} options={[{ label: "", value: "left", title: "Left", icon: "AlignLeft" }, { label: "", value: "center", title: "Center", icon: "AlignCenter" }, { label: "", value: "right", title: "Right", icon: "AlignRight" }]} onChange={(value) => updateProps("iconAlign", value)} />
+                <UnitControl label="Spacing" value={String(deviceProps.iconSpacing || "12px")} onChange={(value) => updateResponsiveProp("iconSpacing", value)} allowAuto={false} />
+                <TextControl label="Rotate (deg)" type="number" value={String(Number.parseFloat(String(deviceProps.iconRotate || "0")) || 0)} onChange={(value) => updateResponsiveProp("iconRotate", `${Number(value) || 0}deg`)} />
+                {node.props.iconView === "framed" ? <UnitControl label="Border Width" value={String(deviceProps.iconBorderWidth || "1px")} onChange={(value) => updateResponsiveProp("iconBorderWidth", value)} allowAuto={false} /> : null}
+                {node.props.iconView !== "default" ? <UnitControl label="Border Radius" value={String(deviceProps.iconBorderRadius || "50%")} onChange={(value) => updateResponsiveProp("iconBorderRadius", value)} allowAuto={false} /> : null}
+              </ControlGroup>
+            ) : null}
+          </>
+        ) : null}
+
+        {node.type === "alert" ? (
+          <>
+            <ControlGroup title="Alert" defaultOpen>
+              <ColorControl
+                label="Background Color"
+                value={String(deviceProps.alertBackground || getBuilderAlertColors(node.props.alertType).background)}
+                onChange={(value) => updateResponsiveProp("alertBackground", value)}
+              />
+              <ColorControl
+                label="Side Border Color"
+                value={String(deviceProps.alertBorderColor || getBuilderAlertColors(node.props.alertType).border)}
+                onChange={(value) => updateResponsiveProp("alertBorderColor", value)}
+              />
+              <UnitControl
+                label="Side Border Width"
+                value={String(deviceProps.alertBorderWidth || "4px")}
+                onChange={(value) => updateResponsiveProp("alertBorderWidth", value)}
+                allowAuto={false}
+              />
+            </ControlGroup>
+            <ControlGroup title="Title">
+              <ColorControl label="Text Color" value={String(deviceProps.titleColor || "")} onChange={(value) => updateResponsiveProp("titleColor", value)} />
+              <UnitControl label="Font Size" value={String(deviceProps.titleFontSize || "16px")} onChange={(value) => updateResponsiveProp("titleFontSize", value)} allowAuto={false} />
+              <SelectControl label="Font Weight" value={String(deviceProps.titleFontWeight || "700")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("titleFontWeight", value)} />
+              <TextControl label="Text Shadow CSS" value={String(deviceProps.titleTextShadow || "")} onChange={(value) => updateResponsiveProp("titleTextShadow", value)} placeholder="0 1px 2px rgba(0,0,0,.2)" />
+            </ControlGroup>
+            <ControlGroup title="Description">
+              <ColorControl label="Text Color" value={String(deviceProps.descriptionColor || "")} onChange={(value) => updateResponsiveProp("descriptionColor", value)} />
+              <UnitControl label="Font Size" value={String(deviceProps.descriptionFontSize || "14px")} onChange={(value) => updateResponsiveProp("descriptionFontSize", value)} allowAuto={false} />
+              <SelectControl label="Font Weight" value={String(deviceProps.descriptionFontWeight || "400")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("descriptionFontWeight", value)} />
+              <TextControl label="Text Shadow CSS" value={String(deviceProps.descriptionTextShadow || "")} onChange={(value) => updateResponsiveProp("descriptionTextShadow", value)} placeholder="0 1px 2px rgba(0,0,0,.2)" />
+            </ControlGroup>
+            {node.props.dismissible !== false ? (
+              <ControlGroup title="Dismiss Icon">
+                <UnitControl label="Size" value={String(deviceProps.dismissIconSize || "16px")} onChange={(value) => updateResponsiveProp("dismissIconSize", value)} allowAuto={false} />
+                <UnitControl label="Vertical Position" value={String(deviceProps.dismissIconVerticalPosition || "6px")} onChange={(value) => updateResponsiveProp("dismissIconVerticalPosition", value)} allowAuto={false} />
+                <UnitControl label="Horizontal Position" value={String(deviceProps.dismissIconHorizontalPosition || "7px")} onChange={(value) => updateResponsiveProp("dismissIconHorizontalPosition", value)} allowAuto={false} />
+                {renderStyleStateControl("alertDismissIcon")}
+                {getStyleGroupState("alertDismissIcon") === "hover" ? (
+                  <>
+                    <ColorControl label="Hover Color" value={String(deviceProps.dismissIconHoverColor || deviceProps.dismissIconNormalColor || "")} onChange={(value) => updateResponsiveProp("dismissIconHoverColor", value)} />
+                    <TextControl label="Transition Duration (s)" type="number" value={String(Number.parseFloat(String(deviceProps.dismissIconTransitionDuration || "0.2")) || 0)} onChange={(value) => updateResponsiveProp("dismissIconTransitionDuration", `${Math.max(0, Number(value) || 0)}s`)} />
+                  </>
+                ) : (
+                  <ColorControl label="Color" value={String(deviceProps.dismissIconNormalColor || "")} onChange={(value) => updateResponsiveProp("dismissIconNormalColor", value)} />
+                )}
+              </ControlGroup>
+            ) : null}
+          </>
+        ) : null}
+
+        {node.type === "counter" ? (
+          <>
+            <ControlGroup title="Number">
+              <ColorControl label="Text Color" value={String(deviceProps.numberColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("numberColor", value)} />
+              <UnitControl label="Font Size" value={String(deviceProps.numberFontSize || "28px")} onChange={(value) => updateResponsiveProp("numberFontSize", value)} allowAuto={false} />
+              <SelectControl label="Font Weight" value={String(deviceProps.numberFontWeight || "700")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("numberFontWeight", value)} />
+            </ControlGroup>
+            <ControlGroup title="Title">
+              <ColorControl label="Text Color" value={String(deviceProps.titleColor || "#64748b")} onChange={(value) => updateResponsiveProp("titleColor", value)} />
+              <UnitControl label="Font Size" value={String(deviceProps.titleFontSize || "16px")} onChange={(value) => updateResponsiveProp("titleFontSize", value)} allowAuto={false} />
+              <SelectControl label="Font Weight" value={String(deviceProps.titleFontWeight || "400")} options={["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("titleFontWeight", value)} />
+            </ControlGroup>
+          </>
+        ) : null}
+
+        {node.type === "progress" ? (
+          <ControlGroup title="Progress Bar">
+            <ColorControl label="Title Color" value={String(deviceProps.titleColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("titleColor", value)} />
+            <ColorControl label="Percentage Color" value={String(deviceProps.percentageColor || "#ffffff")} onChange={(value) => updateResponsiveProp("percentageColor", value)} />
+            <ColorControl label="Bar Color" value={String(deviceProps.barColor || getBuilderProgressColor(node.props.progressType))} onChange={(value) => updateResponsiveProp("barColor", value)} />
+            <ColorControl label="Background Color" value={String(deviceProps.barBackgroundColor || "#e2e8f0")} onChange={(value) => updateResponsiveProp("barBackgroundColor", value)} />
+            <UnitControl label="Bar Height" value={String(deviceProps.barHeight || "9px")} onChange={(value) => updateResponsiveProp("barHeight", value)} allowAuto={false} />
+            <UnitControl label="Border Radius" value={String(deviceProps.barBorderRadius || "20px")} onChange={(value) => updateResponsiveProp("barBorderRadius", value)} allowAuto={false} />
+          </ControlGroup>
+        ) : null}
+
+        {node.type === "rating" ? (
+          <ControlGroup title="Rating">
+            <UnitControl label="Icon Size" value={String(deviceProps.iconSize || "16px")} onChange={(value) => updateResponsiveProp("iconSize", value)} allowAuto={false} />
+            <UnitControl label="Icon Gap" value={String(deviceProps.iconGap || "0px")} onChange={(value) => updateResponsiveProp("iconGap", value)} allowAuto={false} />
+            <SelectControl label="Alignment" value={String(deviceProps.iconAlignment || "left")} options={["left", "center", "right"].map((value) => ({ label: value[0].toUpperCase() + value.slice(1), value }))} onChange={(value) => updateResponsiveProp("iconAlignment", value)} />
+            <ColorControl label="Icon Color" value={String(deviceProps.iconColor || "#f5a623")} onChange={(value) => updateResponsiveProp("iconColor", value)} />
+            <ColorControl label="Unmarked Icon Color" value={String(deviceProps.iconUnmarkedColor || "#d3d3d3")} onChange={(value) => updateResponsiveProp("iconUnmarkedColor", value)} />
+          </ControlGroup>
+        ) : null}
+
         <ControlGroup title="Border & Shadow">
+          {renderStyleStateControl("border")}
           <SelectControl
             label="Border Type"
             value={String(border.style || "none")}
@@ -10340,14 +11220,20 @@ export default function UniversalBuilder({ target }: Props) {
               }),
             )}
             onChange={(value) =>
-              updateBorder("style", value as BuilderBorder["style"], isHoverStyle)
+              updateBorder(
+                "style",
+                value as BuilderBorder["style"],
+                borderState === "hover",
+              )
             }
           />
 
           <UnitControl
             label="Border Width"
             value={String(border.width || "1px")}
-            onChange={(value) => updateBorder("width", value, isHoverStyle)}
+            onChange={(value) =>
+              updateBorder("width", value, borderState === "hover")
+            }
             allowAuto={false}
           />
 
@@ -10355,8 +11241,12 @@ export default function UniversalBuilder({ target }: Props) {
             label="Border Color"
             value={String(getResponsiveScalar(border.color, device) || "#dbe3ed")}
             onChange={(value) => {
-              const currentColor = typeof border.color === "string" ? { desktop: border.color } : border.color || {};
-              updateBorder("color", { ...currentColor, [device]: value }, isHoverStyle);
+              const currentBorder = border;
+              const currentColor = typeof currentBorder.color === "string"
+                ? { desktop: currentBorder.color }
+                : currentBorder.color || {};
+              const nextColor = { ...currentColor, [device]: value };
+              updateBorder("color", nextColor, borderState === "hover");
             }}
           />
 
@@ -10365,26 +11255,32 @@ export default function UniversalBuilder({ target }: Props) {
             value={String(
               getResponsiveValue(border.radius, device) || "",
             )}
-            onChange={(value) =>
-              updateBorder("radius", {
-                ...(border.radius || {}),
-                [device]: value,
-              }, isHoverStyle)
-            }
+            onChange={(value) => {
+              const nextRadius = { ...(border.radius || {}), [device]: value };
+              updateBorder("radius", nextRadius, borderState === "hover");
+            }}
             allowAuto={false}
           />
 
+          {renderStyleStateControl("shadow")}
           <TextControl
             label="Box Shadow"
-            value={String(isHoverStyle ? node.styles.boxShadowHover || "" : node.styles.boxShadow || "")}
-            onChange={(value) =>
-              updateSimpleStyle(isHoverStyle ? "boxShadowHover" : "boxShadow", value)
-            }
+            value={String(
+              shadowState === "normal"
+                ? resolvedNodeStyles.boxShadow || ""
+                : resolveBuilderStyleInteraction(
+                    resolvedNodeStyles,
+                    shadowState,
+                  ).boxShadow || "",
+            )}
+            onChange={(value) => {
+              if (shadowState === "normal") updateSimpleStyle("boxShadow", value);
+              else updateSimpleStyle("boxShadowHover", value);
+            }}
             placeholder="0 4px 12px rgba(0,0,0,.12)"
           />
 
         </ControlGroup>
-        ) : null}
       </>
     );
   };
@@ -10393,19 +11289,30 @@ export default function UniversalBuilder({ target }: Props) {
     if (!selectedNode) return null;
 
     const node = selectedNode;
+    const transformState = getStyleGroupState("transform");
+    const resolvedStyles = resolveBuilderStyles(node.styles, device);
     const transform =
-      visualState === "hover"
-        ? node.styles.transformSettingsHover || {}
-        : node.styles.transformSettings || {};
+      transformState === "normal"
+        ? resolvedStyles.transformSettings || {}
+        : resolveBuilderStyleInteraction(
+            resolvedStyles,
+            transformState,
+          ).transformSettings || {};
     const currentOrder = String(getResponsiveValue(node.styles.order, device) || "");
-    const updateTransform = (key: keyof NonNullable<BuilderStyle["transformSettings"]>, value: unknown) =>
-      updateSimpleStyle(
-        visualState === "hover" ? "transformSettingsHover" : "transformSettings",
-        {
-          ...transform,
-          [key]: value,
-        },
-      );
+    const updateTransform = (
+      key: keyof NonNullable<BuilderStyle["transformSettings"]>,
+      value: unknown,
+    ) => {
+      if (transformState === "normal") {
+        updateSimpleStyle("transformSettings", { ...transform, [key]: value });
+      } else {
+        const current =
+          resolvedStyles.interactionStates?.hover?.transformSettings ||
+          resolvedStyles.transformSettingsHover ||
+          {};
+        updateSimpleStyle("transformSettingsHover", { ...current, [key]: value });
+      }
+    };
     const updateFlexSize = (value: string) => {
       if (!selectedId) return;
 
@@ -10429,7 +11336,6 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <>
-        {renderVisualStateControl(false)}
         <ControlGroup title="Layout" defaultOpen>
           <SpacingControl
             label="Margin"
@@ -10546,6 +11452,7 @@ export default function UniversalBuilder({ target }: Props) {
         </ControlGroup>
 
         <ControlGroup title="Transform">
+          {renderStyleStateControl("transform")}
           {(
             [
               ["rotateZ", "Rotate"],
@@ -10863,105 +11770,6 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
-  const renderDynamicPanel = () => {
-    if (!selectedNode) return null;
-
-    const node = selectedNode;
-    const candidates = [
-      { key: "text", label: "Text" },
-      { key: "content", label: "Content" },
-      { key: "html", label: "HTML" },
-      { key: "title", label: "Title" },
-      { key: "description", label: "Description" },
-      { key: "excerpt", label: "Excerpt" },
-      { key: "src", label: "Image / Media URL" },
-      { key: "image", label: "Image URL" },
-      { key: "alt", label: "Image Alt Text" },
-      { key: "url", label: "Button / Link URL" },
-      { key: "link", label: "Link URL" },
-      { key: "caption", label: "Caption" },
-    ].filter((field) => Object.prototype.hasOwnProperty.call(node.props, field.key));
-
-    const sourceOptions = [
-      { label: "No dynamic source", value: "none" },
-      { label: "Current Content — Title", value: "current.title" },
-      { label: "Current Content — Slug", value: "current.slug" },
-      { label: "Current Content — URL", value: "current.url" },
-      { label: "Current Content — Description", value: "current.description" },
-      { label: "Current Content — Excerpt", value: "current.excerpt" },
-      { label: "Current Content — Main Content", value: "current.content" },
-      { label: "Current Content — Featured Image", value: "current.featuredImage" },
-      { label: "Current Content — Publish Date", value: "current.publishedAt" },
-      { label: "Current Content — Author Name", value: "current.authorName" },
-      { label: "Current Content — Author Bio", value: "current.authorBio" },
-      { label: "Current Content — Categories", value: "current.categories" },
-      { label: "Custom Field", value: "custom.field" },
-    ];
-
-    return (
-      <>
-        <ControlGroup title="Dynamic Content" defaultOpen>
-          <p className={styles.mutedText}>
-            Bind supported widget fields to the page or post being displayed. Static values stay saved and are used when a source is unavailable.
-          </p>
-          {candidates.length ? candidates.map((field) => {
-            const binding = node.dynamicBindings?.[field.key];
-            const selectedSource = binding?.source || "none";
-            return (
-              <ControlGroup title={field.label} key={field.key}>
-                <SelectControl
-                  label="Source"
-                  value={selectedSource}
-                  options={sourceOptions}
-                  onChange={(value) => updateDynamicBinding(
-                    field.key,
-                    value === "none"
-                      ? undefined
-                      : {
-                          source: value as BuilderDynamicBinding["source"],
-                          fieldName: value === "custom.field" ? binding?.fieldName || "" : undefined,
-                          fallback: binding?.fallback,
-                        },
-                  )}
-                />
-                {selectedSource === "custom.field" ? (
-                  <TextControl
-                    label="Custom Field Key"
-                    value={String(binding?.fieldName || "")}
-                    onChange={(value) => updateDynamicBinding(field.key, {
-                      source: "custom.field",
-                      fieldName: value,
-                      fallback: binding?.fallback,
-                    })}
-                    placeholder="e.g. plan_speed"
-                  />
-                ) : null}
-                {selectedSource !== "none" ? (
-                  <TextControl
-                    label="Fallback Value"
-                    value={String(binding?.fallback || "")}
-                    onChange={(value) => updateDynamicBinding(field.key, {
-                      source: selectedSource as BuilderDynamicBinding["source"],
-                      fieldName: binding?.fieldName,
-                      fallback: value,
-                    })}
-                    placeholder="Used when the dynamic value is empty"
-                  />
-                ) : null}
-              </ControlGroup>
-            );
-          }) : (
-            <p className={styles.mutedText}>
-              This element has no supported text, image or link property to bind. Choose a content widget such as Heading, Text, Image, Image Box or Button.
-            </p>
-          )}
-        </ControlGroup>
-        <p className={styles.mutedText}>
-          Available sources depend on the public page/post context. Custom fields are read from the content record when that context supplies them.
-        </p>
-      </>
-    );
-  };
   // CONNECT_BUILDER_DYNAMIC_BINDINGS_V1
   const showGlobalSiteShellPreview =
     target.kind !== "header" && target.kind !== "footer";
@@ -11610,30 +12418,6 @@ export default function UniversalBuilder({ target }: Props) {
 
                 {selectedNode ? (
                   <>
-                    <div
-                      role="group"
-                      aria-label="Responsive device settings"
-                      style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, padding: 7, border: "1px solid #dbe3ed", borderRadius: 8, background: "#f8fafc" }}
-                    >
-                      {([
-                        ["desktop", Monitor, "Desktop"],
-                        ["tablet", Tablet, "Tablet"],
-                        ["mobile", Smartphone, "Mobile"],
-                      ] as const).map(([targetDevice, DeviceIcon, label]) => (
-                        <button
-                          key={targetDevice}
-                          type="button"
-                          aria-label={`${label} responsive settings`}
-                          aria-pressed={device === targetDevice}
-                          title={`${label} settings`}
-                          onClick={() => setDevice(targetDevice)}
-                          style={{ display: "inline-flex", flex: 1, alignItems: "center", justifyContent: "center", gap: 6, minHeight: 34, border: device === targetDevice ? "1px solid #3984e8" : "1px solid transparent", borderRadius: 6, background: device === targetDevice ? "#ffffff" : "transparent", color: device === targetDevice ? "#1d4ed8" : "#64748b", fontSize: 11, fontWeight: device === targetDevice ? 700 : 500, cursor: "pointer" }}
-                        >
-                          <DeviceIcon size={15} />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
                     {device !== "desktop" ? (
                       <button
                         type="button"
@@ -11663,12 +12447,12 @@ export default function UniversalBuilder({ target }: Props) {
                             padding: "12px 3px",
                             border: 0,
                             borderBottom:
-                              inspectorTab === tab
+                              activeInspectorTab === tab
                                 ? "2px solid #3984e8"
                                 : "2px solid transparent",
                             background: "transparent",
                             fontSize: 12,
-                            fontWeight: inspectorTab === tab ? 700 : 400,
+                            fontWeight: activeInspectorTab === tab ? 700 : 400,
                             textTransform: "capitalize",
                             cursor: "pointer",
                           }}
@@ -11678,17 +12462,15 @@ export default function UniversalBuilder({ target }: Props) {
                       ))}
                     </div>
 
-                    {inspectorTab === "content" && renderContentPanel()}
+                    {activeInspectorTab === "content" && renderContentPanel()}
 
                     {isLayoutNode &&
-                      inspectorTab === "layout" &&
+                      activeInspectorTab === "layout" &&
                       renderLayoutPanel()}
 
-                    {inspectorTab === "style" && renderStylePanel()}
+                    {activeInspectorTab === "style" && renderStylePanel()}
 
-                    {inspectorTab === "advanced" && renderAdvancedPanel()}
-
-                    {inspectorTab === "dynamic" && renderDynamicPanel()}
+                    {activeInspectorTab === "advanced" && renderAdvancedPanel()}
 
                     <button
                       type="button"

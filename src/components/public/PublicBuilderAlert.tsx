@@ -1,6 +1,14 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { createElement, useState, type CSSProperties } from "react";
+import { getBuilderAlertColors } from "@/lib/builder/widgets";
+import { themeIcons } from "./theme-icons";
+
+type AlertStyle = CSSProperties & {
+  "--builder-alert-dismiss-color"?: string;
+  "--builder-alert-dismiss-hover-color"?: string;
+  "--builder-alert-dismiss-transition"?: string;
+};
 
 type Props = {
   id?: string;
@@ -9,14 +17,25 @@ type Props = {
   message: string;
   alertType?: "info" | "success" | "warning" | "danger" | string;
   dismissible?: boolean;
-  style?: CSSProperties;
-};
-
-const COLORS: Record<string, { color: string; background: string; border: string }> = {
-  success: { color: "#166534", background: "#f0fdf4", border: "#86efac" },
-  warning: { color: "#92400e", background: "#fffbeb", border: "#fcd34d" },
-  danger: { color: "#991b1b", background: "#fef2f2", border: "#fca5a5" },
-  info: { color: "#1e40af", background: "#eff6ff", border: "#93c5fd" },
+  dismissIcon?: string;
+  alertBackground?: string;
+  alertBorderColor?: string;
+  alertBorderWidth?: string;
+  titleColor?: string;
+  titleFontSize?: string;
+  titleFontWeight?: string;
+  titleTextShadow?: string;
+  descriptionColor?: string;
+  descriptionFontSize?: string;
+  descriptionFontWeight?: string;
+  descriptionTextShadow?: string;
+  dismissIconSize?: string;
+  dismissIconVerticalPosition?: string;
+  dismissIconHorizontalPosition?: string;
+  dismissIconNormalColor?: string;
+  dismissIconHoverColor?: string;
+  dismissIconTransitionDuration?: string;
+  style?: AlertStyle;
 };
 
 export default function PublicBuilderAlert({
@@ -26,54 +45,83 @@ export default function PublicBuilderAlert({
   message,
   alertType = "info",
   dismissible = false,
+  dismissIcon = "X",
+  alertBackground,
+  alertBorderColor,
+  alertBorderWidth,
+  titleColor,
+  titleFontSize,
+  titleFontWeight,
+  titleTextShadow,
+  descriptionColor,
+  descriptionFontSize,
+  descriptionFontWeight,
+  descriptionTextShadow,
+  dismissIconSize,
+  dismissIconVerticalPosition,
+  dismissIconHorizontalPosition,
+  dismissIconNormalColor,
+  dismissIconHoverColor,
+  dismissIconTransitionDuration,
   style,
 }: Props) {
   const [visible, setVisible] = useState(true);
   if (!visible) return null;
 
-  const colors = COLORS[alertType] || COLORS.info;
+  const colors = getBuilderAlertColors(alertType);
+  const DismissIcon = themeIcons[dismissIcon];
+  const dismissButtonStyle: AlertStyle = {
+    position: "absolute",
+    top: dismissIconVerticalPosition || 6,
+    right: dismissIconHorizontalPosition || 7,
+    display: "grid",
+    width: 28,
+    height: 28,
+    placeItems: "center",
+    border: 0,
+    borderRadius: 4,
+    background: "transparent",
+    fontSize: dismissIconSize || 16,
+    lineHeight: 1,
+    cursor: "pointer",
+    "--builder-alert-dismiss-color": dismissIconNormalColor || "inherit",
+    "--builder-alert-dismiss-hover-color": dismissIconHoverColor || dismissIconNormalColor || "inherit",
+    "--builder-alert-dismiss-transition": dismissIconTransitionDuration || "0.2s",
+  };
   return (
     <div
       id={id}
       className={className}
-      role="status"
+      role="alert"
       style={{
         position: "relative",
         padding: style?.padding || 13,
         paddingRight: dismissible ? 42 : style?.paddingRight,
-        border: style?.border || `1px solid ${colors.border}`,
-        borderLeftWidth: style?.borderLeftWidth ?? 4,
+        border: style?.border || `1px solid ${alertBorderColor || colors.border}`,
+        borderLeftWidth: alertBorderWidth || style?.borderLeftWidth || 4,
         borderRadius: style?.borderRadius || 5,
-        background: style?.background || colors.background,
+        background: style?.background || alertBackground || colors.background,
         color: style?.color || colors.color,
         ...style,
       }}
     >
-      <strong>{title}</strong>
-      <p style={{ margin: "5px 0 0" }}>{message}</p>
+      <strong style={{ color: titleColor || undefined, fontSize: titleFontSize || undefined, fontWeight: titleFontWeight || undefined, textShadow: titleTextShadow || undefined }}>
+        {title}
+      </strong>
+      <p style={{ margin: "5px 0 0", color: descriptionColor || undefined, fontSize: descriptionFontSize || undefined, fontWeight: descriptionFontWeight || undefined, textShadow: descriptionTextShadow || undefined }}>
+        {message}
+      </p>
       {dismissible ? (
         <button
           type="button"
           aria-label="Dismiss alert"
           onClick={() => setVisible(false)}
-          style={{
-            position: "absolute",
-            top: 6,
-            right: 7,
-            display: "grid",
-            width: 28,
-            height: 28,
-            placeItems: "center",
-            border: 0,
-            borderRadius: 4,
-            background: "transparent",
-            color: "inherit",
-            fontSize: 20,
-            lineHeight: 1,
-            cursor: "pointer",
-          }}
+          style={dismissButtonStyle}
+          className="public-builder-alert-dismiss"
         >
-          ×
+          {DismissIcon
+            ? createElement(DismissIcon, { size: dismissIconSize || 16 })
+            : "×"}
         </button>
       ) : null}
     </div>
