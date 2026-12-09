@@ -869,38 +869,10 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
   {
     type: "form",
     label: "Form",
-    description: "Contact and lead form",
+    description: "Embed a published form with real submissions",
     category: "Forms",
     icon: "ClipboardList",
-    defaultProps: {
-      fields: [
-        {
-          id: "name",
-          type: "text",
-          label: "Name",
-          name: "name",
-          required: true,
-        },
-        {
-          id: "email",
-          type: "email",
-          label: "Email",
-          name: "email",
-          required: true,
-        },
-        {
-          id: "message",
-          type: "textarea",
-          label: "Message",
-          name: "message",
-          required: false,
-        },
-      ],
-      submitText: "Submit",
-      successMessage: "Thank you. Your submission was received.",
-      emailTo: "",
-      storeEntries: true,
-    },
+    defaultProps: { formId: "" },
   },
   {
     type: "login-form",
@@ -1031,6 +1003,9 @@ const ELEMENTOR_CORE_WIDGET_TYPES = new Set([
   "sidebar",
   "star-rating",
   "html",
+  "form",
+  "login-form",
+  "search-form",
 ]);
 
 // Keep custom definitions available to render saved documents, not in the new-widget palette.

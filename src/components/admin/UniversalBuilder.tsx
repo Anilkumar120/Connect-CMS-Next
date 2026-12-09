@@ -174,6 +174,12 @@ type Props = {
   target: BuilderTarget;
 };
 
+type BuilderFormOption = {
+  id: string;
+  title: string;
+  slug: string;
+};
+
 const BuilderGlobalColorsContext = createContext<BuilderGlobalStyles["colors"]>([]);
 
 function isSafeBuilderFontStack(value: string): boolean {
@@ -857,6 +863,7 @@ function backgroundToCss(
   if (!background) return {};
 
   const result: CSSProperties = {};
+  const isImageBackground = background.type === "image";
 
   const backgroundColor = getResponsiveScalar(background.color, device);
   if (backgroundColor) {
@@ -904,26 +911,26 @@ function backgroundToCss(
     }
   }
 
-  if (background.position) {
-    result.backgroundPosition = background.position;
+  if (background.position || isImageBackground) {
+    result.backgroundPosition = background.position || "center center";
   }
 
   if (background.positionX || background.positionY) {
     result.backgroundPosition = `${getResponsiveScalar(background.positionX, device) || "50%"} ${getResponsiveScalar(background.positionY, device) || "50%"}`;
   }
 
-  if (background.size) {
-    result.backgroundSize = background.size;
+  if (background.size || isImageBackground) {
+    result.backgroundSize = background.size || "contain";
   }
 
-  if (background.repeat) {
+  if (background.repeat || isImageBackground) {
     result.backgroundRepeat =
-      background.repeat as CSSProperties["backgroundRepeat"];
+      (background.repeat || "no-repeat") as CSSProperties["backgroundRepeat"];
   }
 
-  if (background.attachment) {
+  if (background.attachment || isImageBackground) {
     result.backgroundAttachment =
-      background.attachment as CSSProperties["backgroundAttachment"];
+      (background.attachment || "scroll") as CSSProperties["backgroundAttachment"];
   }
 
   if (background.blendMode) {
@@ -3630,6 +3637,15 @@ function PreviewNode({
     );
   }
   if (node.type === "form") {
+    const formId = String(props.formId || "").trim();
+    if (formId) {
+      return (
+        <div {...commonProps} className={styles.previewPlaceholder}>
+          Published form connected. The live form will render on the published page.
+        </div>
+      );
+    }
+
     const fields = Array.isArray(props.fields)
       ? (props.fields as Array<{
           id?: string;
@@ -3640,6 +3656,14 @@ function PreviewNode({
           placeholder?: string;
         }>)
       : [];
+
+    if (!fields.length) {
+      return (
+        <div {...commonProps} className={styles.previewPlaceholder}>
+          Choose a published form in the Content panel.
+        </div>
+      );
+    }
 
     return (
       <form {...commonProps} onSubmit={(event) => event.preventDefault()}>
@@ -4991,6 +5015,9 @@ export default function UniversalBuilder({ target }: Props) {
   const [mediaSearch, setMediaSearch] = useState("");
 
   const [builderMenus, setBuilderMenus] = useState<BuilderMenu[]>([]);
+  const [builderForms, setBuilderForms] = useState<BuilderFormOption[]>([]);
+  const [builderFormsLoaded, setBuilderFormsLoaded] = useState(false);
+  const [builderFormsError, setBuilderFormsError] = useState("");
 
   const menuRequestId = useRef(0);
 
@@ -5028,6 +5055,66 @@ export default function UniversalBuilder({ target }: Props) {
       styles: resolveBuilderStyles(rawNode.styles, device),
     };
   }, [layout.root, selectedId, device]);
+
+  useEffect(() => {
+    if (selectedNode?.type !== "form") return;
+
+    let active = true;
+    async function loadPublishedForms() {
+      setBuilderFormsError("");
+
+      try {
+        const response = await fetch("/api/admin/forms", {
+          cache: "no-store",
+        });
+        const result = await response.json() as {
+          success?: boolean;
+          message?: string;
+          forms?: unknown;
+        };
+
+        if (!response.ok || !result.success || !Array.isArray(result.forms)) {
+          throw new Error(result.message || "Unable to load published forms.");
+        }
+
+        const forms = result.forms.flatMap((entry): BuilderFormOption[] => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            return [];
+          }
+
+          const form = entry as Record<string, unknown>;
+          if (
+            typeof form.id !== "string" ||
+            typeof form.title !== "string" ||
+            typeof form.slug !== "string" ||
+            form.status !== "PUBLISHED" ||
+            (form.deletedAt !== null && form.deletedAt !== undefined)
+          ) {
+            return [];
+          }
+
+          return [{ id: form.id, title: form.title, slug: form.slug }];
+        });
+
+        if (active) setBuilderForms(forms);
+      } catch (loadError) {
+        if (active) {
+          setBuilderFormsError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Unable to load published forms.",
+          );
+        }
+      } finally {
+        if (active) setBuilderFormsLoaded(true);
+      }
+    }
+
+    void loadPublishedForms();
+    return () => {
+      active = false;
+    };
+  }, [selectedNode?.type]);
 
   const isLayoutNode = Boolean(
     selectedNode && LAYOUT_TYPES.has(selectedNode.type),
@@ -7051,9 +7138,9 @@ export default function UniversalBuilder({ target }: Props) {
       BUILDER_WIDGET_CATEGORIES.map((category) => ({
         category,
         widgets: getBuilderWidgetsByCategory(category).filter((widget) =>
-          `${widget.label} ${widget.description}`
+          `${category} ${widget.type} ${widget.label} ${widget.description}`
             .toLowerCase()
-            .includes(widgetSearch.toLowerCase()),
+            .includes(widgetSearch.trim().toLowerCase()),
         ),
       })).filter((group) => group.widgets.length > 0),
     [widgetSearch],
@@ -8662,49 +8749,51 @@ export default function UniversalBuilder({ target }: Props) {
           )}
 
           {node.type === "form" && (
-            <>
-              <TextControl
-                label="Submit Button Text"
-                value={String(node.props.submitText || "Submit")}
-                onChange={(value) => updateProps("submitText", value)}
+            <ControlGroup title="Form" defaultOpen>
+              <SelectControl
+                label="Published Form"
+                value={String(node.props.formId || "")}
+                options={[
+                  { label: "Choose a published form", value: "" },
+                  ...builderForms.map((form) => ({
+                    label: `${form.title} (${form.slug})`,
+                    value: form.id,
+                  })),
+                ]}
+                onChange={(value) => updateProps("formId", value)}
               />
 
-              <TextControl
-                label="Notification Email"
-                value={String(node.props.emailTo || "")}
-                onChange={(value) => updateProps("emailTo", value)}
-              />
-              <TextControl label="Success Message" value={String(node.props.successMessage || "Thank you. Your submission was received.")} onChange={(value) => updateProps("successMessage", value)} />
-              <Field label="Store Entries"><input type="checkbox" checked={node.props.storeEntries !== false} onChange={(event) => updateProps("storeEntries", event.target.checked)} /></Field>
+              {!builderFormsLoaded ? (
+                <p style={{ color: "#64748b", fontSize: 12 }}>
+                  Loading published forms…
+                </p>
+              ) : null}
+              {builderFormsError ? (
+                <p role="alert" style={{ color: "#b42318", fontSize: 12 }}>
+                  {builderFormsError}
+                </p>
+              ) : null}
+              {builderFormsLoaded && !builderFormsError && !builderForms.length ? (
+                <p style={{ color: "#64748b", fontSize: 12 }}>
+                  No published forms found.{" "}
+                  <Link href="/admin/forms">Create and publish a form</Link>.
+                </p>
+              ) : builderForms.length > 0 && !builderFormsError ? (
+                <p style={{ color: "#64748b", fontSize: 12 }}>
+                  Edit fields and submission settings in the{" "}
+                  <Link href="/admin/forms">Forms Manager</Link>.
+                </p>
+              ) : null}
 
-              <Field label="Form Fields (JSON)">
-                <textarea
-                  rows={10}
-                  defaultValue={JSON.stringify(
-                    node.props.fields || [],
-                    null,
-                    2,
-                  )}
-                  onBlur={(event) => {
-                    try {
-                      const parsed = JSON.parse(event.target.value);
-
-                      if (!Array.isArray(parsed)) {
-                        throw new Error("Expected an array.");
-                      }
-
-                      updateProps("fields", parsed);
-                    } catch {
-                      setError("Form fields JSON is invalid.");
-                    }
-                  }}
-                  style={{
-                    ...CONTROL_STYLE,
-                    fontFamily: "monospace",
-                  }}
-                />
-              </Field>
-            </>
+              {!node.props.formId &&
+              Array.isArray(node.props.fields) &&
+              node.props.fields.length > 0 ? (
+                <p style={{ color: "#64748b", fontSize: 12 }}>
+                  This is a legacy inline form. Its saved fields are preserved; select a
+                  published form to use the current form editor and submission flow.
+                </p>
+              ) : null}
+            </ControlGroup>
           )}
 
           {node.type === "google-maps" && (
@@ -10584,15 +10673,24 @@ export default function UniversalBuilder({ target }: Props) {
 
               <SelectControl
                 label="Display Size"
-                value={String(background.size || "cover")}
+                value={String(background.size || "contain")}
                 options={["cover", "contain", "auto", "100% 100%"].map(
                   (value) => ({
-                    label: value,
+                    label: value === "contain"
+                      ? "Contain (show full image)"
+                      : value === "cover"
+                        ? "Cover (fill area, crop edges)"
+                        : value === "100% 100%"
+                          ? "Stretch"
+                          : value,
                     value,
                   }),
                 )}
                 onChange={(value) => updateCurrentBackground("size", value)}
               />
+              <p className={styles.dimensionControlHint}>
+                Contain keeps the whole image visible. Cover fills the area but may crop the edges.
+              </p>
 
               <SelectControl
                 label="Repeat"

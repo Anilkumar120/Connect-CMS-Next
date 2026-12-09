@@ -145,6 +145,7 @@ function backgroundStyle(
 ): CSSProperties {
   if (!background) return {};
   const style: CSSProperties = {};
+  const isImageBackground = background.type === "image";
 
   if (background.color) style.backgroundColor = responsive(background.color, device);
   if (background.type === "gradient" && background.gradient) {
@@ -179,15 +180,17 @@ function backgroundStyle(
   }
   if (background.positionX || background.positionY) {
     style.backgroundPosition = `${responsive(background.positionX, device) || "50%"} ${responsive(background.positionY, device) || "50%"}`;
-  } else if (background.position) {
-    style.backgroundPosition = background.position;
+  } else if (background.position || isImageBackground) {
+    style.backgroundPosition = background.position || "center center";
   }
-  if (background.size) style.backgroundSize = background.size;
-  if (background.repeat) {
-    style.backgroundRepeat = background.repeat as CSSProperties["backgroundRepeat"];
+  if (background.size || isImageBackground) {
+    style.backgroundSize = background.size || "contain";
   }
-  if (background.attachment) {
-    style.backgroundAttachment = background.attachment as CSSProperties["backgroundAttachment"];
+  if (background.repeat || isImageBackground) {
+    style.backgroundRepeat = (background.repeat || "no-repeat") as CSSProperties["backgroundRepeat"];
+  }
+  if (background.attachment || isImageBackground) {
+    style.backgroundAttachment = (background.attachment || "scroll") as CSSProperties["backgroundAttachment"];
   }
   return style;
 }
@@ -2045,7 +2048,28 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   }
   if (node.type === "login-form") return <div key={node.id} {...common}><PublicBuilderLoginForm usernameLabel={stringProp("usernameLabel", "Username or Email")} passwordLabel={stringProp("passwordLabel", "Password")} submitText={stringProp("submitText", "Log In")} rememberMe={props.rememberMe !== false} style={{ width: "100%", minWidth: 0 }} /></div>;
   if (node.type === "form") {
+    const formId = stringProp("formId").trim();
+    if (formId) {
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(formId)) {
+        return <div key={node.id} {...common}>Form configuration is invalid.</div>;
+      }
+
+      return (
+        <div key={node.id} {...common}>
+          <PublicShortcodeWidget code={`[connect_form id="${formId}"]`} />
+        </div>
+      );
+    }
+
     const fields = Array.isArray(props.fields) ? props.fields : [];
+    if (!fields.length) {
+      return (
+        <div key={node.id} {...common} role="status">
+          This form widget is not connected to a published form.
+        </div>
+      );
+    }
+
     return <form key={node.id} {...common}>{fields.map((field, index) => {
       if (!field || typeof field !== "object") return null;
       const entry = field as Record<string, unknown>;
