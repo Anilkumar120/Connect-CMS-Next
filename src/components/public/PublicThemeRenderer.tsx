@@ -319,8 +319,10 @@ function findMenuId(elements: ThemeElement[] | undefined): string | null {
 
 export default function PublicThemeRenderer({
   children,
+  pathname: pathnameOverride,
 }: {
   children: ReactNode;
+  pathname?: string;
 }) {
   return (
     <Suspense
@@ -330,13 +332,22 @@ export default function PublicThemeRenderer({
         </PublicThemeContext.Provider>
       }
     >
-      <PublicThemeContent>{children}</PublicThemeContent>
+      <PublicThemeContent pathnameOverride={pathnameOverride}>
+        {children}
+      </PublicThemeContent>
     </Suspense>
   );
 }
 
-function PublicThemeContent({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
+function PublicThemeContent({
+  children,
+  pathnameOverride,
+}: {
+  children: ReactNode;
+  pathnameOverride?: string;
+}) {
+  const currentPathname = usePathname();
+  const pathname = pathnameOverride ?? currentPathname;
   const [theme, setTheme] = useState<ThemeConfig>(defaultTheme);
 
   const [headerMenu, setHeaderMenu] = useState<MenuItem[]>([]);

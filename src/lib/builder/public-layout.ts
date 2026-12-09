@@ -4,6 +4,9 @@ import type { BuilderGlobalStyles, BuilderLayout, BuilderNode } from "@/lib/buil
 import { DEFAULT_GLOBAL_STYLES } from "@/lib/builder/defaults";
 
 export type PublicBuilderDocumentData = {
+  documentKey: string;
+  title: string;
+  status: string;
   layout: BuilderLayout;
   globalStyles: BuilderGlobalStyles | null;
 };
@@ -255,19 +258,34 @@ async function getSiteBuilderGlobalStyles(): Promise<BuilderGlobalStyles> {
 }
 
 function toPublicData(
-  document: { layout: unknown; globalStyles: unknown },
+  document: {
+    documentKey: string;
+    title: string;
+    status: string;
+    layout: unknown;
+    globalStyles: unknown;
+  },
   siteStyles: BuilderGlobalStyles | null,
 ): PublicBuilderDocumentData | null {
   const layout = getPublicBuilderLayout(document.layout);
   if (!layout || !layout.root.length) return null;
   const documentStyles = parseGlobalStyles(document.globalStyles);
-  return { layout, globalStyles: mergePublicGlobalStyles(siteStyles, documentStyles) };
+  return {
+    documentKey: document.documentKey,
+    title: document.title,
+    status: document.status,
+    layout,
+    globalStyles: mergePublicGlobalStyles(siteStyles, documentStyles),
+  };
 }
 
 export async function getPublishedBuilderDocument(documentKey: string): Promise<PublicBuilderDocumentData | null> {
   try {
     const [document, siteStyles] = await Promise.all([
-      prisma.builderDocument.findFirst({ where: { documentKey, status: "PUBLISHED" }, select: { layout: true, globalStyles: true } }),
+      prisma.builderDocument.findFirst({
+        where: { documentKey, status: "PUBLISHED" },
+        select: { documentKey: true, title: true, status: true, layout: true, globalStyles: true },
+      }),
       getSiteBuilderGlobalStyles(),
     ]);
     return document ? toPublicData(document, siteStyles) : null;
@@ -283,7 +301,15 @@ export async function getPublishedBuilderDocumentForPath(kind: PublicKind, curre
     const [documents, siteStyles] = await Promise.all([
       prisma.builderDocument.findMany({
         where: { kind, status: "PUBLISHED" },
-        select: { documentKey: true, layout: true, globalStyles: true, conditions: true, updatedAt: true },
+        select: {
+          documentKey: true,
+          title: true,
+          status: true,
+          layout: true,
+          globalStyles: true,
+          conditions: true,
+          updatedAt: true,
+        },
         orderBy: { updatedAt: "desc" },
       }),
       getSiteBuilderGlobalStyles(),

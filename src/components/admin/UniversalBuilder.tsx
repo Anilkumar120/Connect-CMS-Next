@@ -86,6 +86,9 @@ import BuilderRichTextEditor from "@/components/admin/BuilderRichTextEditor";
 import BannerSlider, {
   type BannerSliderSlide,
 } from "@/components/public/BannerSlider";
+import PublicFooter from "@/components/public/PublicFooter";
+import PublicHeader from "@/components/public/PublicHeader";
+import PublicThemeRenderer from "@/components/public/PublicThemeRenderer";
 import BuilderDivider from "@/components/public/BuilderDivider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
 import BuilderBackgroundVideo from "@/components/public/BuilderBackgroundVideo";
@@ -211,9 +214,17 @@ type HistoryState = {
 };
 
 type GlobalTemplatePreview = {
+  documentKey: string;
   title: string;
   status: string;
   root: BuilderNode[];
+};
+
+type GlobalTemplatePreviews = {
+  key: string;
+  header: GlobalTemplatePreview | null;
+  footer: GlobalTemplatePreview | null;
+  error?: string;
 };
 
 type MediaItem = {
@@ -4568,27 +4579,6 @@ function SortableCanvasNode({
           >
             {node.label || node.type}
           </span>
-          <span className={styles.layoutToolbarDimensions} aria-label="Container dimensions">
-            {toolbarWidth ? (
-              <span className={styles.layoutDimensionBadge} title={`Width: ${toolbarWidth.label}`}>
-                <strong>W</strong>
-                <span>{toolbarWidth.label}</span>
-                <span className={styles.layoutDimensionTrack} aria-hidden="true">
-                  <span style={{ width: `${toolbarWidth.percentage ?? 0}%` }} />
-                </span>
-              </span>
-            ) : null}
-            {toolbarHeight ? (
-              <span className={styles.layoutDimensionBadge} title={`Height: ${toolbarHeight.label}`}>
-                <strong>H</strong>
-                <span>{toolbarHeight.label}</span>
-                <span className={styles.layoutDimensionTrack} aria-hidden="true">
-                  <span style={{ width: `${toolbarHeight.percentage ?? 0}%` }} />
-                </span>
-              </span>
-            ) : null}
-          </span>
-
           <span className={styles.nodeToolbarActions}>
             <button
               type="button"
@@ -4920,6 +4910,19 @@ export default function UniversalBuilder({ target }: Props) {
   const [publicViewTarget, setPublicViewTarget] =
     useState<PublicViewTarget | null>(null);
   const publicViewKey = `${target.kind}:${target.id || ""}:${target.postTypeSlug || ""}`;
+  const isPublicContentTarget = ["page", "post", "custom"].includes(target.kind);
+  const currentPublicViewTarget =
+    publicViewTarget?.key === publicViewKey ? publicViewTarget : null;
+  const globalPreviewPath = isPublicContentTarget
+    ? currentPublicViewTarget?.path || ""
+    : "/";
+  const globalPreviewKey = `${publicViewKey}:${globalPreviewPath}`;
+  const [globalTemplatePreviews, setGlobalTemplatePreviews] =
+    useState<GlobalTemplatePreviews | null>(null);
+  const currentGlobalTemplatePreviews =
+    globalTemplatePreviews?.key === globalPreviewKey
+      ? globalTemplatePreviews
+      : null;
 
   const [settings, setSettings] = useState<Record<string, unknown>>(() =>
     createDefaultSettings(target.kind),
@@ -4964,14 +4967,6 @@ export default function UniversalBuilder({ target }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-
-  // Page/Post builders show the site's saved Header and Footer around the
-  // editable page canvas, just like a front-end template preview. These nodes
-  // are read-only here; they remain editable in Header/Footer Builder.
-  const [globalHeaderPreview, setGlobalHeaderPreview] =
-    useState<GlobalTemplatePreview | null>(null);
-  const [globalFooterPreview, setGlobalFooterPreview] =
-    useState<GlobalTemplatePreview | null>(null);
 
   const [widgetSearch, setWidgetSearch] = useState("");
 
@@ -5265,65 +5260,47 @@ export default function UniversalBuilder({ target }: Props) {
 
   useEffect(() => {
     if (target.kind === "header" || target.kind === "footer") {
-      setGlobalHeaderPreview(null);
-      setGlobalFooterPreview(null);
       return;
     }
 
+    if (isPublicContentTarget && !globalPreviewPath) return;
+
     let cancelled = false;
-
-    const loadTemplate = async (
-      key: "header:primary" | "footer:primary",
-    ): Promise<GlobalTemplatePreview | null> => {
-      const response = await fetch(
-        `/api/admin/builder/documents?documentKey=${encodeURIComponent(key)}`,
-        { cache: "no-store" },
-      );
-
-      if (!response.ok) return null;
-
-      const result = (await response.json()) as {
-        success?: boolean;
-        document?: {
-          title?: unknown;
-          status?: unknown;
-          layout?: { version?: unknown; root?: unknown };
-        } | null;
-      };
-
-      const document = result.document;
-      if (
-        !result.success ||
-        !document ||
-        document.layout?.version !== 1 ||
-        !Array.isArray(document.layout.root)
-      ) {
-        return null;
-      }
-
-      return {
-        title: typeof document.title === "string" ? document.title : key,
-        status: typeof document.status === "string" ? document.status : "DRAFT",
-        root: document.layout.root as BuilderNode[],
-      };
-    };
 
     const loadGlobalTemplates = async () => {
       try {
-        const [header, footer] = await Promise.all([
-          loadTemplate("header:primary"),
-          loadTemplate("footer:primary"),
-        ]);
+        const response = await fetch(
+          `/api/admin/builder/preview-shell?path=${encodeURIComponent(globalPreviewPath)}`,
+          { cache: "no-store" },
+        );
+        const result = (await response.json()) as {
+          success?: boolean;
+          message?: string;
+          header?: GlobalTemplatePreview | null;
+          footer?: GlobalTemplatePreview | null;
+        };
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Unable to load published Header/Footer.");
+        }
 
         if (!cancelled) {
-          setGlobalHeaderPreview(header);
-          setGlobalFooterPreview(footer);
+          setGlobalTemplatePreviews({
+            key: globalPreviewKey,
+            header: result.header || null,
+            footer: result.footer || null,
+          });
         }
       } catch (templateError) {
-        console.warn("Unable to load global Header/Footer preview:", templateError);
+        console.error("Unable to load global Header/Footer preview:", templateError);
         if (!cancelled) {
-          setGlobalHeaderPreview(null);
-          setGlobalFooterPreview(null);
+          setGlobalTemplatePreviews({
+            key: globalPreviewKey,
+            header: null,
+            footer: null,
+            error: templateError instanceof Error
+              ? templateError.message
+              : "Unable to load published Header/Footer.",
+          });
         }
       }
     };
@@ -5333,7 +5310,7 @@ export default function UniversalBuilder({ target }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [target.kind]);
+  }, [target.kind, isPublicContentTarget, globalPreviewPath, globalPreviewKey]);
 
   useEffect(() => {
     let active = true;
@@ -11781,12 +11758,24 @@ export default function UniversalBuilder({ target }: Props) {
     if (!showGlobalSiteShellPreview) return null;
 
     const isHeader = label === "Header";
+    const kind = label.toLowerCase();
     const nodes = template?.root ?? [];
-    const statusText = template
-      ? template.status === "PUBLISHED"
+    const statusText = currentGlobalTemplatePreviews?.error
+      ? `Preview unavailable: ${currentGlobalTemplatePreviews.error}`
+      : template
         ? "Published"
-        : "Draft Â· not visible publicly until published"
-      : "No saved template yet";
+        : currentGlobalTemplatePreviews
+          ? "No matching published template · theme fallback"
+          : globalPreviewPath
+            ? "Loading published template…"
+            : "Resolving page URL…";
+    const templateId = template?.documentKey.startsWith(`${kind}:`)
+      ? template.documentKey.slice(kind.length + 1)
+      : "";
+    const editHref = templateId
+      ? `/admin/appearance/${kind}-builder?id=${encodeURIComponent(templateId)}`
+      : `/admin/appearance/${kind}-builder`;
+    const previewPath = globalPreviewPath || "/";
     const stickyHeaderNode = isHeader
       ? nodes.find((node) => getNodeInlineStyle(node, device).position === "sticky")
       : undefined;
@@ -11796,6 +11785,7 @@ export default function UniversalBuilder({ target }: Props) {
 
     return (
       <div
+        className={styles.globalTemplatePreview}
         data-global-template-preview={label.toLowerCase()}
         style={{
           position: stickyHeaderNode ? "sticky" : "relative",
@@ -11827,10 +11817,10 @@ export default function UniversalBuilder({ target }: Props) {
             textTransform: "uppercase",
           }}
         >
-          Global {label} Â· {template?.title || "Header/Footer Builder"} Â· {statusText}
+          Global {label} · {template?.title || "Theme"} · {statusText} · Click to edit
         </div>
 
-        {nodes.length ? (
+        {template ? (
           <div
             style={{
               width: "100%",
@@ -11847,11 +11837,23 @@ export default function UniversalBuilder({ target }: Props) {
               />
             ))}
           </div>
+        ) : currentGlobalTemplatePreviews ? (
+          <div style={{ pointerEvents: "none" }}>
+            <PublicThemeRenderer pathname={previewPath}>
+              {isHeader ? <PublicHeader /> : <PublicFooter />}
+            </PublicThemeRenderer>
+          </div>
         ) : (
           <div style={{ padding: 12, color: "#64748b", fontSize: 12 }}>
-            Build and save the global {label.toLowerCase()} in Appearance â†’ {label} Builder. It will appear around this page preview.
+            Loading the page-specific {label.toLowerCase()} preview…
           </div>
         )}
+        <Link
+          className={styles.globalTemplatePreviewAction}
+          href={editHref}
+          aria-label={template ? `Edit ${label} template: ${template.title}` : `Open ${label} Builder`}
+          title={template ? `Edit ${label} template` : `Open ${label} Builder`}
+        />
       </div>
     );
   };
@@ -12544,7 +12546,7 @@ export default function UniversalBuilder({ target }: Props) {
                       : ""
                 }`}
               >
-                {renderGlobalTemplatePreview("Header", globalHeaderPreview)}
+                {renderGlobalTemplatePreview("Header", currentGlobalTemplatePreviews?.header || null)}
 
                 <DropArea id="root" className={styles.canvasElements}>
                   {layout.root.length === 0 ? (
@@ -12630,7 +12632,7 @@ export default function UniversalBuilder({ target }: Props) {
                   ) : null}
                 </DropArea>
 
-                {renderGlobalTemplatePreview("Footer", globalFooterPreview)}
+                {renderGlobalTemplatePreview("Footer", currentGlobalTemplatePreviews?.footer || null)}
               </div>
             </div>
           </section>

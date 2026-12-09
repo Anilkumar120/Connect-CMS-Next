@@ -1309,54 +1309,27 @@
   opacity: 1 !important;
 }
 
-.layoutToolbarDimensions {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
+.globalTemplatePreview {
+  position: relative;
 }
 
-.layoutDimensionBadge {
-  display: inline-grid;
-  grid-template-columns: auto auto;
-  align-items: center;
-  column-gap: 3px;
-  min-width: 42px;
-  max-width: 92px;
-  padding: 2px 4px;
-  border: 1px solid rgb(255 255 255 / 30%);
-  border-radius: 3px;
-  background: rgb(255 255 255 / 13%);
-  color: #fff;
-  font-size: 9px;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-
-.layoutDimensionBadge strong {
-  font-size: 9px;
-  font-weight: 800;
-}
-
-.layoutDimensionBadge > span:nth-child(2) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.layoutDimensionTrack {
-  grid-column: 1 / -1;
+.globalTemplatePreviewAction {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
   display: block;
-  height: 2px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: rgb(255 255 255 / 24%);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-.layoutDimensionTrack > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: #fff;
+.globalTemplatePreviewAction:hover {
+  background: rgb(37 99 235 / 5%);
+}
+
+.globalTemplatePreviewAction:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .globalTokenRow {
