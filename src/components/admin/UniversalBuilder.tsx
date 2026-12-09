@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element -- Builder previews render arbitrary CMS media URLs with user-defined dimensions. */
+
 import {
   createElement,
   createContext,
@@ -58,7 +60,6 @@ import {
   ChevronDown,
   Search,
   Move,
-  Menu,
   Image as ImageIcon,
   Video,
   Music,
@@ -410,8 +411,6 @@ const KIND_LABELS: Record<BuilderKind, string> = {
 };
 
 const LAYOUT_TYPES = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
-
-const UNITS = ["px", "%", "rem", "em", "vw", "vh", "auto"];
 
 const GOOGLE_FONT_FAMILIES = [
   "Inter",
@@ -1679,11 +1678,18 @@ function ColorControl({
       : undefined) || value || "#000000";
   const color = colorToParts(resolvedColor);
   const [format, setFormat] = useState<ColorFormat>("HEX");
-  const [draft, setDraft] = useState(colorDraft(color, "HEX"));
-
-  useEffect(() => {
-    setDraft(colorDraft(colorToParts(resolvedColor), format));
-  }, [resolvedColor, format]);
+  const draftKey = `${format}:${resolvedColor}`;
+  const [draftState, setDraftState] = useState(() => ({
+    key: draftKey,
+    value: colorDraft(color, "HEX"),
+  }));
+  const draft =
+    draftState.key === draftKey
+      ? draftState.value
+      : colorDraft(color, format);
+  const updateDraft = (value: string) => {
+    setDraftState({ key: draftKey, value });
+  };
 
   const emitRgb = (red: number, green: number, blue: number) => {
     const r = Math.max(0, Math.min(255, Math.round(red)));
@@ -1781,7 +1787,7 @@ function ColorControl({
         <input
           type="text"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => updateDraft(event.target.value)}
           onBlur={commitDraft}
           onKeyDown={(event) => { if (event.key === "Enter") { commitDraft(); (event.currentTarget as HTMLInputElement).blur(); } }}
           placeholder={format === "HEX" ? "#RRGGBB" : format === "RGB" ? "R, G, B" : "H, S%, L%"}
@@ -1898,10 +1904,6 @@ function UnitControl({
   const [emptyUnit, setEmptyUnit] = useState<CssMeasureUnit>("px");
   const [manualUnit, setManualUnit] = useState<CssMeasureUnit | null>(null);
 
-  useEffect(() => {
-    if (value.trim()) setEmptyUnit(parsed.unit);
-  }, [value, parsed.unit]);
-
   const selectedUnit = manualUnit || (value.trim() ? parsed.unit : emptyUnit);
   const units: CssMeasureUnit[] = [
     "px",
@@ -1949,6 +1951,16 @@ function UnitControl({
     onChange(numeric ? `${numeric}${nextUnit}` : "");
   };
 
+  const emitChange = (nextValue: string) => {
+    const nextUnit = nextValue.trim()
+      ? readCssMeasure(nextValue, allowUnitless).unit
+      : value.trim()
+        ? parsed.unit
+        : emptyUnit;
+    setEmptyUnit(nextUnit);
+    onChange(nextValue);
+  };
+
   const isCustom = selectedUnit === "custom";
   const isAuto = selectedUnit === "auto";
   const displayValue = isCustom
@@ -1976,9 +1988,9 @@ function UnitControl({
           onChange={(event) => {
             const next = event.target.value;
             if (isCustom || selectedUnit === "unitless") {
-              onChange(next);
+              emitChange(next);
             } else if (!isAuto) {
-              onChange(next ? `${next}${selectedUnit}` : "");
+              emitChange(next ? `${next}${selectedUnit}` : "");
             }
           }}
           style={{ ...CONTROL_STYLE, minWidth: 0, opacity: isAuto ? 0.6 : 1 }}
@@ -2479,14 +2491,12 @@ function PreviewNode({
   };
 
   if (LAYOUT_TYPES.has(node.type)) {
-    const Tag = getLayoutHtmlTag(node);
-
-    return (
-      <Tag {...commonProps}>
-        {children.map((child) => (
+    return createElement(
+      getLayoutHtmlTag(node),
+      commonProps,
+      children.map((child) => (
           <PreviewNode key={child.id} node={child} device={device} />
-        ))}
-      </Tag>
+      )),
     );
   }
 
@@ -2565,7 +2575,6 @@ function PreviewNode({
             <figure key={`${node.id}-gallery-${index}`} style={{ minWidth: 0, margin: 0 }}>
               <div style={{ aspectRatio: String(props.imageRatio || "auto") === "auto" ? undefined : String(props.imageRatio), overflow: "hidden", background: "#f1f5f9" }}>
                 {src ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={src} alt={String(entry.alt || "")} style={{ display: "block", width: "100%", height: "100%", minHeight: 65, objectFit: "cover" }} />
                 ) : <div className={styles.previewPlaceholder}>Choose image</div>}
               </div>
@@ -2720,7 +2729,6 @@ function PreviewNode({
     const imageUrl = safeMediaUrl(src);
 
     const image = imageUrl ? (
-      // eslint-disable-next-line @next/next/no-img-element
       <img
         src={imageUrl}
         alt={String(props.alt || "")}
@@ -3088,7 +3096,6 @@ function PreviewNode({
     const position = String(props.imagePosition || "top");
     const imageSrc = safeMediaUrl(String(props.image || ""));
     const image = imageSrc ? (
-      // eslint-disable-next-line @next/next/no-img-element
       <img
         src={imageSrc}
         alt={String(props.alt || "")}
@@ -3730,7 +3737,7 @@ function PreviewNode({
       props.thousandSeparator !== false &&
       props.thousandSeparator !== "no" &&
       props.thousandSeparator !== "false";
-    const CounterTitle = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
+    const counterTitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
       .find((tag) => tag === props.titleTag) || "div";
     return (
       <div {...commonProps}>
@@ -3746,35 +3753,39 @@ function PreviewNode({
           {formatBuilderCounterNumber(Number(props.end ?? 0), showSeparator, String(props.thousandSeparatorChar || ""))}
           {String(props.suffix || "")}
         </strong>
-        {props.title ? (
-          <CounterTitle
-            style={{
-              fontSize: cssLength(props.titleFontSize, "16px"),
-              fontWeight: String(props.titleFontWeight || "400"),
-              color: String(props.titleColor || ""),
-            }}
-          >
-            {String(props.title)}
-          </CounterTitle>
-        ) : null}
+        {props.title
+          ? createElement(
+              counterTitleTag,
+              {
+                style: {
+                  fontSize: cssLength(props.titleFontSize, "16px"),
+                  fontWeight: String(props.titleFontWeight || "400"),
+                  color: String(props.titleColor || ""),
+                },
+              },
+              String(props.title),
+            )
+          : null}
       </div>
     );
   }
 
   if (node.type === "progress") {
     const percent = Math.min(100, Math.max(0, Number(props.percentage || 0)));
-    const ProgressTitle = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
+    const progressTitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"] as const)
       .find((tag) => tag === props.titleTag) || "span";
     const showPercentage = props.displayPercentage !== false;
     const progressColor = String(props.barColor || getBuilderProgressColor(props.progressType));
 
     return (
       <div {...commonProps}>
-        {props.titleDisplay !== false ? (
-          <ProgressTitle style={{ color: String(props.titleColor || "#0c2f55") }}>
-            {String(props.title || "Progress")}
-          </ProgressTitle>
-        ) : null}
+        {props.titleDisplay !== false
+          ? createElement(
+              progressTitleTag,
+              { style: { color: String(props.titleColor || "#0c2f55") } },
+              String(props.title || "Progress"),
+            )
+          : null}
         <div
           style={{
             height: cssLength(props.barHeight, "9px"),
@@ -4016,7 +4027,6 @@ function PreviewNode({
             typeof item === "string" ? item : item.url || item.src || "";
 
           return url ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               key={index}
               src={safeMediaUrl(url)}
@@ -4164,7 +4174,6 @@ function PreviewNode({
         {props.showImage !== false ? (
           imageUrl
             ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img src={imageUrl} alt="" style={{ width: 64, height: 64, borderRadius: "50%", objectFit: "cover" }} />
               )
             : <span aria-hidden="true" style={{ width: 64, height: 64, borderRadius: "50%", background: "#e2e8f0" }} />
@@ -4374,6 +4383,7 @@ function PreviewNode({
    Drag & Drop Components
 ------------------------------------------------------- */
 
+/* eslint-disable react-hooks/refs -- @dnd-kit drag bindings are consumed by JSX as documented. */
 function PaletteWidget({
   widget,
   onAdd,
@@ -4413,6 +4423,7 @@ function PaletteWidget({
     </button>
   );
 }
+/* eslint-enable react-hooks/refs */
 
 function DropArea({
   id,
@@ -4452,6 +4463,7 @@ function DropArea({
 }
 
 // LEGACY_WIDGET_DRAG_DROP_V3
+/* eslint-disable react-hooks/refs -- @dnd-kit sortable bindings are consumed by JSX as documented. */
 function SortableCanvasNode({
   node,
   selectedId,
@@ -4494,7 +4506,6 @@ function SortableCanvasNode({
       : layoutDisplay === "flex" && layoutDirection.startsWith("row")
         ? horizontalListSortingStrategy
         : verticalListSortingStrategy;
-  const widgetDefinition = BUILDER_WIDGETS.find((item) => item.type === node.type);
   const previewBackground = resolveBuilderStyles(node.styles, device).background;
   const backgroundSlides =
     isLayout && previewBackground?.type === "slideshow"
@@ -4519,9 +4530,6 @@ function SortableCanvasNode({
     containerPreviewStyle.position = containerPreviewStyle.position || "relative";
     containerPreviewStyle.isolation = "isolate";
   }
-  const NodeIcon = widgetDefinition
-    ? (LucideIcons[widgetDefinition.icon as keyof typeof LucideIcons] as typeof LayoutGrid)
-    : LayoutGrid;
   const toolbarWidth = getCanvasWidthIndicator(node, device, parentNode);
   const toolbarHeight = getCanvasHeightIndicator(node, device);
   const toolbarDimensions = [
@@ -4699,7 +4707,9 @@ function SortableCanvasNode({
     </div>
   );
 }
+/* eslint-enable react-hooks/refs */
 
+/* eslint-disable react-hooks/refs -- @dnd-kit sortable bindings are consumed by JSX as documented. */
 function NavigatorNode({
   node,
   depth,
@@ -4913,12 +4923,10 @@ function NavigatorNode({
     </div>
   );
 }
+/* eslint-enable react-hooks/refs */
 
 export default function UniversalBuilder({ target }: Props) {
-  const documentKey = useMemo(
-    () => createDocumentKey(target.kind, target),
-    [target.kind, target.id, target.slug, target.postTypeSlug],
-  );
+  const documentKey = createDocumentKey(target.kind, target);
 
   const [layout, setLayout] = useState<BuilderLayout>(() =>
     createDefaultLayout(target.kind),
@@ -4987,7 +4995,9 @@ export default function UniversalBuilder({ target }: Props) {
   >({});
   const [menuItemScope, setMenuItemScope] = useState<"main" | "submenu">("main");
 
-  const [loading, setLoading] = useState(true);
+  const [loadedDocumentKey, setLoadedDocumentKey] = useState<string | null>(null);
+  const loading = loadedDocumentKey !== documentKey;
+  const documentLoadRequestId = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -5172,8 +5182,7 @@ export default function UniversalBuilder({ target }: Props) {
   };
 
   const loadDocument = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    const requestId = ++documentLoadRequestId.current;
 
     try {
       const siteStylesRequest = fetch("/api/admin/builder/global-styles", { cache: "no-store" })
@@ -5194,6 +5203,9 @@ export default function UniversalBuilder({ target }: Props) {
         siteStylesRequest,
       ]);
 
+      if (requestId !== documentLoadRequestId.current) return;
+
+      setError("");
       const result = (await response.json()) as DocumentResponse;
 
       if (!response.ok || !result.success) {
@@ -5256,16 +5268,24 @@ export default function UniversalBuilder({ target }: Props) {
 
       setSelectedId(null);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to load builder document.",
-      );
+      if (requestId === documentLoadRequestId.current) {
+        setError(
+          err instanceof Error ? err.message : "Unable to load builder document.",
+        );
+      }
     } finally {
-      setLoading(false);
+      if (requestId === documentLoadRequestId.current) {
+        setLoadedDocumentKey(documentKey);
+      }
     }
-  }, [documentKey, target.kind]);
+  }, [documentKey, documentLoadRequestId, target.kind]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- State updates happen after the async document requests complete.
     void loadDocument();
+    return () => {
+      documentLoadRequestId.current += 1;
+    };
   }, [loadDocument]);
 
   useEffect(() => {
@@ -7653,7 +7673,7 @@ export default function UniversalBuilder({ target }: Props) {
                   style={{ ...CONTROL_STYLE, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
                 />
               </Field>
-              <p style={{ margin: "-4px 0 10px", color: "#64748b", fontSize: 12 }}>Supported registered shortcode: [connect_form id="FORM_ID"]. Use the form ID or public form slug.</p>
+              <p style={{ margin: "-4px 0 10px", color: "#64748b", fontSize: 12 }}>Supported registered shortcode: [connect_form id=&quot;FORM_ID&quot;]. Use the form ID or public form slug.</p>
             </>
           )}
 
@@ -7727,7 +7747,6 @@ export default function UniversalBuilder({ target }: Props) {
                   Upload Icon Image
                 </button>
                 {typeof node.props.iconImage === "string" && node.props.iconImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={safeMediaUrl(node.props.iconImage)}
                     alt=""
@@ -7767,7 +7786,6 @@ export default function UniversalBuilder({ target }: Props) {
             <>
               {typeof (node.props.src || node.props.image) === "string" &&
               (node.props.src || node.props.image) ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={safeMediaUrl(String(node.props.src || node.props.image))}
                   alt={String(node.props.alt || "")}
@@ -8485,7 +8503,6 @@ export default function UniversalBuilder({ target }: Props) {
             <>
               {typeof (node.props.src || node.props.image) === "string" &&
               (node.props.src || node.props.image) ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={safeMediaUrl(
                     String(node.props.src || node.props.image),
@@ -8899,7 +8916,6 @@ export default function UniversalBuilder({ target }: Props) {
 
                     <Field label="Background Image">
                       {selectedImage ? (
-                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={safeMediaUrl(selectedImage)}
                           alt=""
@@ -9100,7 +9116,6 @@ export default function UniversalBuilder({ target }: Props) {
                           </div>
                           <Field label="Button Icon Image">
                             {button.iconImage ? (
-                              // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={safeMediaUrl(String(button.iconImage))}
                                 alt=""
@@ -9200,7 +9215,6 @@ export default function UniversalBuilder({ target }: Props) {
                     return (
                       <div key={String(entry.id || index)} style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
                         {mediaUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
                           <img src={safeMediaUrl(mediaUrl)} alt="" style={{ width: "100%", maxHeight: 100, objectFit: "cover", display: "block", marginBottom: 6 }} />
                         ) : null}
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
@@ -9292,7 +9306,7 @@ export default function UniversalBuilder({ target }: Props) {
 
     commitRoot(
       updateTree(layout.root, selectedId, (nodeToUpdate) => {
-        let children = [...(nodeToUpdate.children || [])];
+        const children = [...(nodeToUpdate.children || [])];
         const generatedCellsOnly = children.every((child) => child.props.layoutCell === true);
 
         if (generatedCellsOnly) {
@@ -10570,7 +10584,6 @@ export default function UniversalBuilder({ target }: Props) {
               </button>
 
               {background.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={safeMediaUrl(background.image)}
                   alt={background.imageAlt || ""}
@@ -10610,7 +10623,6 @@ export default function UniversalBuilder({ target }: Props) {
 
               <Field label="Overlay Image">
                 {background.overlayImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={safeMediaUrl(background.overlayImage)}
                     alt=""
@@ -10733,7 +10745,6 @@ export default function UniversalBuilder({ target }: Props) {
                     borderRadius: 6,
                   }}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={safeMediaUrl(slide.url)}
                     alt={slide.alt || ""}
@@ -13062,7 +13073,6 @@ export default function UniversalBuilder({ target }: Props) {
                             }}
                           >
                             {url && item.mimeType?.startsWith("image/") ? (
-                              // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={url}
                                 alt={item.altText || ""}

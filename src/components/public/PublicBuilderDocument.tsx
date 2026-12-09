@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element -- CMS media URLs and intrinsic dimensions are dynamic. */
 import { useId, type CSSProperties, type ReactNode } from "react";
 
 import sanitizeHtml from "sanitize-html";
@@ -122,21 +123,6 @@ function responsive<T>(
     return value as T;
   }
   return record[device] ?? record.desktop;
-}
-
-function responsiveOverride<T>(
-  value: T | { desktop?: T; tablet?: T; mobile?: T } | undefined,
-  device: "tablet" | "mobile",
-): T | undefined {
-  if (
-    value === undefined ||
-    value === null ||
-    typeof value !== "object" ||
-    !("desktop" in value)
-  ) {
-    return undefined;
-  }
-  return value[device] as T | undefined;
 }
 
 function backgroundStyle(
@@ -366,7 +352,7 @@ function nodeStyleForDevice(
   return style as CSSProperties;
 }
 
-function layoutChildrenStyle(node: BuilderNode): CSSProperties {
+function layoutChildrenStyle(): CSSProperties {
   // The public DOM consumes CSS variables instead of hard-coded inline values.
   // Device media rules can therefore override them with normal cascade rules.
   const childrenStyle: CSSProperties = {
@@ -433,13 +419,6 @@ function nodeStyle(node: BuilderNode): CSSProperties {
     result[key] = `var(${variableName}, ${fallback})`;
   }
   return result as CSSProperties;
-}
-
-function responsiveCssValue(value: unknown): string | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const normalized = String(value).trim();
-  if (!normalized || /[;{}<>]/.test(normalized)) return undefined;
-  return /^[\w\s#.,%()+/:'"-]+$/.test(normalized) ? normalized : undefined;
 }
 
 function cssPropertyName(property: string): string {
@@ -1157,7 +1136,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         <div
           data-builder-layout-children={node.id}
           style={{
-            ...layoutChildrenStyle(node),
+            ...layoutChildrenStyle(),
             ...(hasBackgroundMedia ? { position: "relative", zIndex: 1 } : {}),
           }}
         >
