@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { getFormFields } from "@/lib/forms";
+import { sendFormSubmissionEmail } from "@/lib/forms/email-notifications";
 
 type Context = {
   params: Promise<{ slug: string }>;
@@ -743,11 +744,29 @@ export async function POST(
       settings.successMessage.trim()
         ? settings.successMessage
         : "Thank you. Your response has been received.";
+    let responseMessage = successMessage;
+
+    try {
+      await sendFormSubmissionEmail({
+        title: form.title,
+        settings,
+        fields: dataFields,
+        values,
+        files: storedFiles.map((file) => ({
+          name: file.name,
+          url: new URL(file.url, request.nextUrl.origin).toString(),
+        })),
+      });
+    } catch (error) {
+      console.error("Form submission saved, but email notification failed:", error);
+      responseMessage =
+        "Your response was received, but its email notification could not be sent. Please contact the site administrator.";
+    }
 
     return NextResponse.json(
       {
         success: true,
-        message: successMessage,
+        message: responseMessage,
         submissionId: submission.id,
       },
       { status: 201 }

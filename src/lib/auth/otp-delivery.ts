@@ -9,6 +9,8 @@ export class OtpDeliveryError extends Error {
   }
 }
 
+export type OtpPurpose = "PASSWORD_RESET" | "BILL_PAYMENT";
+
 export function getOtpDeliveryReadiness(channel: PasswordResetChannel) {
   if (process.env.NODE_ENV !== "production") {
     throw new OtpDeliveryError(
@@ -45,9 +47,11 @@ export function getOtpDeliveryReadiness(channel: PasswordResetChannel) {
 export async function deliverOtp(
   channel: PasswordResetChannel,
   recipient: string,
-  code: string
+  code: string,
+  purpose: OtpPurpose = "PASSWORD_RESET"
 ) {
   const config = getOtpDeliveryReadiness(channel);
+  const isBillPayment = purpose === "BILL_PAYMENT";
   const response = await fetch(config.url, {
     method: "POST",
     headers: {
@@ -57,8 +61,12 @@ export async function deliverOtp(
     body: JSON.stringify({
       channel,
       to: recipient,
-      subject: "Your Connect Broadband password reset code",
-      text: `Your password reset code is ${code}. It expires in 10 minutes.`,
+      subject: isBillPayment
+        ? "Your Connect Broadband bill verification code"
+        : "Your Connect Broadband password reset code",
+      text: isBillPayment
+        ? `Your bill verification code is ${code}. It expires in 10 minutes. It only verifies access to your bill; it does not make or confirm a payment.`
+        : `Your password reset code is ${code}. It expires in 10 minutes.`,
       code,
       expiresInMinutes: 10,
     }),

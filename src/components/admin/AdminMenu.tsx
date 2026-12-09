@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, FileText, Newspaper, Images, PanelsTopLeft, Search,
   Menu as MenuIcon, Users, Settings, Database, ClipboardList, CreditCard,
-  Palette, MessageSquare,
+  Palette, MessageSquare, ContactRound,
 } from "lucide-react";
 
 export const adminMenu = [
@@ -20,6 +20,7 @@ export const adminMenu = [
   { title: "SEO Manager", href: "/admin/seo", icon: Search },
   { title: "Comments", href: "/admin/comments", icon: MessageSquare },
   { title: "Forms & Leads", href: "/admin/forms", icon: ClipboardList },
+  { title: "Broadband Subscribers", href: "/admin/broadband-subscribers", icon: ContactRound },
   { title: "Payments", href: "/admin/payments", icon: CreditCard },
   { title: "Users & Roles", href: "/admin/users", icon: Users },
   { title: "Appearance", href: "/admin/appearance", icon: Palette },

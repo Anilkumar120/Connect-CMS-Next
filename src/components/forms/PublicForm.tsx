@@ -18,6 +18,7 @@ type Props = {
   settings?: unknown;
   styles: unknown;
   slug: string;
+  preview?: boolean;
 };
 
 type FormValues = Record<string, unknown>;
@@ -118,6 +119,7 @@ export default function PublicForm({
   settings,
   styles,
   slug,
+  preview = false,
 }: Props) {
   const [values, setValues] = useState<FormValues>(() => {
     const initial: FormValues = {};
@@ -151,11 +153,26 @@ export default function PublicForm({
     styles && typeof styles === "object"
       ? (styles as Record<string, unknown>)
       : {};
+  const formSettings =
+    settings && typeof settings === "object" && !Array.isArray(settings)
+      ? (settings as Record<string, unknown>)
+      : {};
+  const formMessages =
+    formSettings.formMessages &&
+    typeof formSettings.formMessages === "object" &&
+    !Array.isArray(formSettings.formMessages)
+      ? (formSettings.formMessages as Record<string, unknown>)
+      : {};
 
   const primaryColor =
     typeof look.primaryColor === "string"
       ? look.primaryColor
       : "#0c2f55";
+  const submitButtonText =
+    typeof formMessages.submitButtonText === "string" &&
+    formMessages.submitButtonText.trim()
+      ? formMessages.submitButtonText
+      : "Submit";
 
   const fieldPositions = getPublicFieldPositions(fields, settings);
   const fieldGridStyle = (fieldId: string) => {
@@ -373,12 +390,12 @@ export default function PublicForm({
     <section
       className="public-form-card"
       style={{
-        maxWidth: 720,
-        margin: "48px auto",
-        padding: 32,
+        maxWidth: preview ? "100%" : 720,
+        margin: preview ? 0 : "48px auto",
+        padding: preview ? 16 : 32,
         borderRadius: 12,
         background: "#fff",
-        boxShadow: "0 8px 36px #152b4512",
+        boxShadow: preview ? "none" : "0 8px 36px #152b4512",
         color: "#19283a",
       }}
     >
@@ -398,7 +415,15 @@ export default function PublicForm({
         </p>
       )}
 
-      <form onSubmit={submit}>
+      <form
+        onSubmit={(event) => {
+          if (preview) {
+            event.preventDefault();
+            return;
+          }
+          void submit(event);
+        }}
+      >
         {/* Honeypot anti-spam field */}
         <div
           aria-hidden="true"
@@ -1084,7 +1109,7 @@ export default function PublicForm({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || preview}
           style={{
             marginTop: 24,
             border: 0,
@@ -1093,10 +1118,10 @@ export default function PublicForm({
             background: primaryColor,
             color: "#fff",
             fontWeight: 700,
-            cursor: loading ? "wait" : "pointer",
+            cursor: loading ? "wait" : preview ? "not-allowed" : "pointer",
           }}
         >
-          {loading ? "Submitting..." : "Submit"}
+          {preview ? `${submitButtonText} (preview)` : loading ? "Submitting..." : submitButtonText}
         </button>
       </form>
     </section>

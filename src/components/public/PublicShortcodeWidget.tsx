@@ -13,7 +13,13 @@ type ResolvedForm = {
   styles: unknown;
 };
 
-export default function PublicShortcodeWidget({ code }: { code: string }) {
+export default function PublicShortcodeWidget({
+  code,
+  preview = false,
+}: {
+  code: string;
+  preview?: boolean;
+}) {
   const [form, setForm] = useState<ResolvedForm | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -49,6 +55,7 @@ export default function PublicShortcodeWidget({ code }: { code: string }) {
       settings={form.settings}
       styles={form.styles}
       slug={form.slug}
+      preview={preview}
     />
   );
 }

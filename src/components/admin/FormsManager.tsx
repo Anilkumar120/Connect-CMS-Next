@@ -1462,7 +1462,7 @@ export default function FormsManager({ role }: { role: string }) {
             </div>
             <label className={styles.builderToggle}>
               <input type="checkbox" checked={notification.enabled} onChange={(event) => updateNotificationSettings({ enabled: event.target.checked })} />
-              <span><strong>Enable email notifications</strong><small>Emails are sent by the server when the submission API is configured.</small></span>
+              <span><strong>Enable email notifications</strong><small>Submissions are saved first; email delivery uses the server SMTP settings.</small></span>
             </label>
             {notification.enabled && (
               <>
@@ -1508,11 +1508,11 @@ export default function FormsManager({ role }: { role: string }) {
                     <select style={inputStyle} value={notification.replyToFieldId} onChange={(event) => updateNotificationSettings({ replyToFieldId: event.target.value })}>
                       <option value="">Use the default sender</option>{emailFieldOptions}
                     </select>
-                    <small className={styles.builderFieldHelp}>The sender stays your verified mailbox; replies can go to the visitor's email.</small>
+                    <small className={styles.builderFieldHelp}>The sender stays your verified mailbox; replies can go to the visitor&apos;s email.</small>
                   </label>
                 </div>
                 <div className={styles.builderHelpBox}>
-                  <strong>Important:</strong> From Email should be an address verified with your SMTP/email provider. Dynamic visitor email is used as To, CC or Reply-To—not as an unverified sender—to avoid spoofing and delivery problems.
+                  <strong>SMTP setup:</strong> Configure FORM_SMTP_HOST, FORM_SMTP_PORT, FORM_SMTP_USER, FORM_SMTP_PASSWORD and FORM_SMTP_SECURE on the server. FORM_SMTP_FROM is an optional default sender. Secrets are not stored in form settings. The sender must be verified with your provider; visitor email is used only as a recipient or Reply-To. If delivery fails, the submission remains saved and the visitor is notified.
                 </div>
               </>
             )}

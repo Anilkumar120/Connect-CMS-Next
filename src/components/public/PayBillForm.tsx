@@ -1,98 +1,112 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+
 import styles from "./PayBillForm.module.css";
 
-type Gateway = {
-  code: string;
-  displayName: string;
-  publicInstructions: string | null;
-  publicDetails?: {
-    bankVpa?: string;
-    bankAccountName?: string;
-    bankAccountNumber?: string;
-    bankIfsc?: string;
-  };
+type SubscriberSummary = {
+  accountNumber: string;
+  customerName: string;
+  email: string;
+  phone: string;
+  address: string;
+  planName: string;
+};
+
+type BillSummary = {
+  invoiceNumber: string;
+  amount: string;
+  dueDate: string | null;
+  period: string | null;
 };
 
 type ApiResult = {
   success?: boolean;
   message?: string;
-  gateways?: Gateway[];
-  request?: { transactionNumber: string };
+  challengeId?: string;
+  subscriber?: SubscriberSummary;
+  bill?: BillSummary;
 };
 
+const money = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+});
+
 export default function PayBillForm() {
-  const [gateways, setGateways] = useState<Gateway[]>([]);
-  const [gatewayCode, setGatewayCode] = useState("");
-  const [customerName, setCustomerName] = useState("");
-  const [accountNumber, setAccountNumber] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [amount, setAmount] = useState("");
-  const [privacyConsent, setPrivacyConsent] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [identifier, setIdentifier] = useState("");
+  const [challengeId, setChallengeId] = useState("");
+  const [code, setCode] = useState("");
+  const [subscriber, setSubscriber] = useState<SubscriberSummary | null>(null);
+  const [bill, setBill] = useState<BillSummary | null>(null);
+  const [step, setStep] = useState<"account" | "verify" | "bill">("account");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const selectedGateway = useMemo(
-    () => gateways.find((gateway) => gateway.code === gatewayCode),
-    [gatewayCode, gateways],
-  );
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/public/payments/gateways", { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as ApiResult;
-        if (!response.ok || !result.success) throw new Error(result.message || "Unable to load payment options.");
-        if (active) {
-          setGateways(result.gateways ?? []);
-          setGatewayCode(result.gateways?.[0]?.code ?? "");
-        }
-      })
-      .catch((caught: unknown) => {
-        if (active) setError(caught instanceof Error ? caught.message : "Unable to load payment options.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+  async function requestCode(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setSubscriber(null);
+    setBill(null);
+    setCode("");
+    try {
+      const response = await fetch("/api/public/payments/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier }),
       });
-    return () => { active = false; };
-  }, []);
+      const result = await response.json() as ApiResult;
+      if (!response.ok || !result.success || !result.challengeId) {
+        throw new Error(result.message || "Unable to request bill verification.");
+      }
+      setChallengeId(result.challengeId);
+      setNotice(result.message || "If your account matches, a verification code has been sent to its registered contacts.");
+      setStep("verify");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to request bill verification.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function verifyCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const response = await fetch("/api/public/payments/requests", {
+      const response = await fetch("/api/public/payments/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerName,
-          accountNumber,
-          email,
-          phone,
-          amount,
-          gatewayCode,
-          privacyConsent,
-        }),
+        body: JSON.stringify({ challengeId, code }),
       });
       const result = await response.json() as ApiResult;
-      if (!response.ok || !result.success) throw new Error(result.message || "Unable to record request.");
-      setNotice(`Request ${result.request?.transactionNumber ?? ""} recorded as pending bill lookup. No payment was made, verified, or marked paid.`);
-      setCustomerName("");
-      setAccountNumber("");
-      setEmail("");
-      setPhone("");
-      setAmount("");
-      setPrivacyConsent(false);
+      if (!response.ok || !result.success || !result.subscriber || !result.bill) {
+        throw new Error(result.message || "Unable to verify the bill.");
+      }
+      setSubscriber(result.subscriber);
+      setBill(result.bill);
+      setNotice(result.message || "Bill verified.");
+      setStep("bill");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to record request.");
+      setError(caught instanceof Error ? caught.message : "Unable to verify the bill.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function startOver() {
+    setStep("account");
+    setChallengeId("");
+    setCode("");
+    setSubscriber(null);
+    setBill(null);
+    setError("");
+    setNotice("");
   }
 
   return (
@@ -101,72 +115,81 @@ export default function PayBillForm() {
         <p className={styles.eyebrow}>Customer services</p>
         <h1>Pay Bill</h1>
         <div className={styles.warning} role="note">
-          <strong>Payments are not enabled.</strong> Submitting this form only records an
-          unverified request. We do not check your bill or charge, transfer, or confirm
-          money. The amount you enter is not a verified bill amount and your request is
-          <strong> not proof of payment.</strong>
+          <strong>Online payments are disabled.</strong> Bill lookup only shows the current
+          amount stored by the administrator. No charge or payment confirmation is available
+          until a payment gateway is connected.
         </div>
         {notice && <div className={styles.success} role="status">{notice}</div>}
         {error && <div className={styles.error} role="alert">{error}</div>}
-        {loading ? (
-          <p>Loading available request options…</p>
-        ) : gateways.length === 0 ? (
-          <p className={styles.empty}>No request options are currently available.</p>
-        ) : (
-          <form className={styles.form} onSubmit={submit}>
+
+        {step === "account" && (
+          <form className={styles.form} onSubmit={(event) => void requestCode(event)}>
             <label>
-              Name
-              <input autoComplete="name" maxLength={160} required value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
+              Account / registered phone number
+              <input
+                autoComplete="off"
+                maxLength={80}
+                minLength={3}
+                required
+                value={identifier}
+                onChange={(event) => setIdentifier(event.target.value)}
+              />
             </label>
-            <label>
-              Connect / Account Number
-              <input maxLength={80} required value={accountNumber} onChange={(event) => setAccountNumber(event.target.value)} />
-            </label>
-            <div className={styles.twoColumns}>
-              <label>
-                Registered Email
-                <input type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
-              </label>
-              <label>
-                Registered Phone
-                <input type="tel" autoComplete="tel" maxLength={32} value={phone} onChange={(event) => setPhone(event.target.value)} />
-              </label>
-            </div>
-            <p className={styles.help}>Enter at least one registered contact method: email or phone.</p>
-            <div className={styles.twoColumns}>
-              <label>
-                Amount (₹) — unverified
-                <input type="number" min="1" max="10000000" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} />
-              </label>
-              <label>
-                Select Gateway / Request Method
-                <select required value={gatewayCode} onChange={(event) => setGatewayCode(event.target.value)}>
-                  {gateways.map((gateway) => <option key={gateway.code} value={gateway.code}>{gateway.displayName}</option>)}
-                </select>
-              </label>
-            </div>
-            {selectedGateway?.publicInstructions && (
-              <div className={styles.instructions}>
-                <strong>{selectedGateway.displayName} information</strong>
-                <p>{selectedGateway.publicInstructions}</p>
-              </div>
-            )}
-            {selectedGateway?.publicDetails && Object.values(selectedGateway.publicDetails).some(Boolean) && (
-              <dl className={styles.details}>
-                {selectedGateway.publicDetails.bankVpa && <><dt>UPI ID</dt><dd>{selectedGateway.publicDetails.bankVpa}</dd></>}
-                {selectedGateway.publicDetails.bankAccountName && <><dt>Account name</dt><dd>{selectedGateway.publicDetails.bankAccountName}</dd></>}
-                {selectedGateway.publicDetails.bankAccountNumber && <><dt>Account number</dt><dd>{selectedGateway.publicDetails.bankAccountNumber}</dd></>}
-                {selectedGateway.publicDetails.bankIfsc && <><dt>IFSC</dt><dd>{selectedGateway.publicDetails.bankIfsc}</dd></>}
-              </dl>
-            )}
-            <label className={styles.consent}>
-              <input type="checkbox" required checked={privacyConsent} onChange={(event) => setPrivacyConsent(event.target.checked)} />
-              <span>I consent to the use of these details to record and follow up on this unverified payment request. I understand this does not make or confirm a payment.</span>
-            </label>
-            <button type="submit" disabled={busy || !gatewayCode}>
-              {busy ? "Recording request…" : "Record unverified request"}
+            <p className={styles.help}>Enter an account number or a registered phone number. A 10-digit Indian phone number or international format is accepted.</p>
+            <button type="submit" disabled={busy}>
+              {busy ? "Requesting code…" : "Continue"}
             </button>
           </form>
+        )}
+
+        {step === "verify" && (
+          <form className={styles.form} onSubmit={verifyCode}>
+            <label>
+              6-digit verification code
+              <input
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={6}
+                minLength={6}
+                pattern="[0-9]{6}"
+                required
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
+            </label>
+            <p className={styles.help}>The code expires in 10 minutes. It verifies bill access only and does not make a payment.</p>
+            <button type="submit" disabled={busy || code.length !== 6}>
+              {busy ? "Verifying…" : "Verify and view bill"}
+            </button>
+            <button className={styles.secondaryButton} type="button" disabled={busy} onClick={() => void requestCode()}>
+              Resend code
+            </button>
+            <button className={styles.secondaryButton} type="button" disabled={busy} onClick={startOver}>
+              Change account number
+            </button>
+          </form>
+        )}
+
+        {step === "bill" && subscriber && bill && (
+          <div className={styles.form}>
+            <h2>Verified account and current bill</h2>
+            <dl className={styles.details}>
+              <dt>Account number</dt><dd>{subscriber.accountNumber}</dd>
+              <dt>Customer</dt><dd>{subscriber.customerName}</dd>
+              <dt>Registered email</dt><dd>{subscriber.email}</dd>
+              <dt>Registered phone</dt><dd>{subscriber.phone}</dd>
+              <dt>Address</dt><dd>{subscriber.address}</dd>
+              <dt>Plan</dt><dd>{subscriber.planName}</dd>
+              <dt>Invoice</dt><dd>{bill.invoiceNumber}</dd>
+              {bill.period && <><dt>Billing period</dt><dd>{bill.period}</dd></>}
+              {bill.dueDate && <><dt>Due date</dt><dd>{new Date(`${bill.dueDate.slice(0, 10)}T12:00:00`).toLocaleDateString("en-IN")}</dd></>}
+              <dt>Amount due</dt><dd>{money.format(Number(bill.amount))}</dd>
+            </dl>
+            <div className={styles.warning} role="note">
+              Payment checkout is unavailable. This verified amount has not been paid, and the account has not been marked paid.
+            </div>
+            <button className={styles.secondaryButton} type="button" onClick={startOver}>Look up another account</button>
+          </div>
         )}
       </div>
     </section>

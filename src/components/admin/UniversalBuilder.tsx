@@ -60,6 +60,7 @@ import {
   ChevronDown,
   Search,
   Move,
+  Pencil,
   Image as ImageIcon,
   Video,
   Music,
@@ -90,6 +91,7 @@ import BannerSlider, {
 import PublicFooter from "@/components/public/PublicFooter";
 import PublicHeader from "@/components/public/PublicHeader";
 import PublicThemeRenderer from "@/components/public/PublicThemeRenderer";
+import PublicShortcodeWidget from "@/components/public/PublicShortcodeWidget";
 import BuilderDivider from "@/components/public/BuilderDivider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
 import BuilderBackgroundVideo from "@/components/public/BuilderBackgroundVideo";
@@ -3646,9 +3648,20 @@ function PreviewNode({
   if (node.type === "form") {
     const formId = String(props.formId || "").trim();
     if (formId) {
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(formId)) {
+        return (
+          <div {...commonProps} className={styles.previewPlaceholder}>
+            Form configuration is invalid.
+          </div>
+        );
+      }
+
       return (
-        <div {...commonProps} className={styles.previewPlaceholder}>
-          Published form connected. The live form will render on the published page.
+        <div {...commonProps}>
+          <PublicShortcodeWidget
+            code={`[connect_form id="${formId}"]`}
+            preview
+          />
         </div>
       );
     }
@@ -8796,10 +8809,25 @@ export default function UniversalBuilder({ target }: Props) {
                   <Link href="/admin/forms">Create and publish a form</Link>.
                 </p>
               ) : builderForms.length > 0 && !builderFormsError ? (
-                <p style={{ color: "#64748b", fontSize: 12 }}>
-                  Edit fields and submission settings in the{" "}
-                  <Link href="/admin/forms">Forms Manager</Link>.
-                </p>
+                <div style={{ display: "grid", gap: 8 }}>
+                  <p style={{ margin: 0, color: "#64748b", fontSize: 12 }}>
+                    Use the drag-and-drop form editor to add fields, arrange columns,
+                    and configure submission messages.
+                  </p>
+                  <Link
+                    href="/admin/forms"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      ...BUTTON_STYLE,
+                      display: "flex",
+                      justifyContent: "center",
+                      textAlign: "center",
+                    }}
+                  >
+                    <Pencil size={14} /> Open Form Fields Editor
+                  </Link>
+                </div>
               ) : null}
 
               {!node.props.formId &&
