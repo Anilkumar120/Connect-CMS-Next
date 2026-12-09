@@ -400,6 +400,8 @@ function nodeStyle(node: BuilderNode): CSSProperties {
   }
 
   const result: Record<string, string | number> = {};
+  keys.add("maxWidth");
+  keys.add("minWidth");
   for (const key of keys) {
     if (key === "gap" && ["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
       continue;
@@ -412,9 +414,12 @@ function nodeStyle(node: BuilderNode): CSSProperties {
       "post-info": "flex", "author-box": "flex", "search-form": "flex", "price-list": "grid",
       "posts": "grid", "loop-grid": "grid", "loop-carousel": "flex", "post-tabs": "block",
     };
-    const fallback = desktopValue === undefined
-      ? (key === "display" ? (defaultDisplay[node.type] || "block") : "initial")
-      : String(desktopValue);
+    let fallback = desktopValue === undefined ? "initial" : String(desktopValue);
+    if (desktopValue === undefined) {
+      if (key === "display") fallback = defaultDisplay[node.type] || "block";
+      else if (key === "maxWidth") fallback = "100%";
+      else if (key === "minWidth") fallback = "0";
+    }
     const variableName = `--builder-style-${cssPropertyName(key)}`;
     result[key] = `var(${variableName}, ${fallback})`;
   }
@@ -438,6 +443,32 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
     const normalized = String(value).trim();
     if (!normalized || /[;{}<>]/.test(normalized)) return undefined;
     return /^[\w\s#.,%()+/:'"-]+$/.test(normalized) ? normalized : undefined;
+  };
+  const cssWidthValue = (value: unknown) => {
+    if (typeof value === "number") {
+      return Number.isFinite(value) && value >= 0 ? `${value}px` : undefined;
+    }
+    return cssValue(value);
+  };
+  const constrainedMaxWidth = (value: unknown) => {
+    const normalized = cssWidthValue(value);
+    if (
+      !normalized ||
+      /^(none|auto|fit-content|max-content|min-content|stretch|initial|inherit|unset)$/i.test(normalized)
+    ) {
+      return "100%";
+    }
+    return `min(100%, ${normalized})`;
+  };
+  const constrainedMinWidth = (value: unknown) => {
+    const normalized = cssWidthValue(value);
+    if (
+      !normalized ||
+      /^(none|auto|fit-content|max-content|min-content|stretch|initial|inherit|unset)$/i.test(normalized)
+    ) {
+      return "0";
+    }
+    return `min(100%, ${normalized})`;
   };
 
   const collect = (node: BuilderNode) => {
@@ -467,6 +498,8 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
           add(root, cssPropertyName(property), value);
         }
       }
+      add(root, "max-width", constrainedMaxWidth(responsive(style.maxWidth, device)));
+      add(root, "min-width", constrainedMinWidth(responsive(style.minWidth, device)));
 
       // Layout properties belong to the inner layout wrapper. The same model
       // is used in Desktop, Tablet and Mobile, with each device resolving its
@@ -524,8 +557,8 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
             );
             const configuredGrow = Number(childFlexGrow);
             const configuredShrink = Number(childFlexShrink);
-            const childMinWidth = cssValue(responsive(childStyle.minWidth, device)) || "0";
-            const childMaxWidth = cssValue(responsive(childStyle.maxWidth, device)) || "100%";
+            const childMinWidth = constrainedMinWidth(responsive(childStyle.minWidth, device));
+            const childMaxWidth = constrainedMaxWidth(responsive(childStyle.maxWidth, device));
             const basisText = String(childFlexBasis || "").trim();
             const basisCandidate = hasCustomWidth
               ? (basisText && basisText !== "0%" ? basisText : widthText)
@@ -2180,6 +2213,9 @@ export default function PublicBuilderDocument({
         style={{
           width: "100%",
           minWidth: 0,
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          overflowX: "clip",
           fontFamily:
             globalStyles?.fonts.find((font) => font.id === "primary-font")
               ?.family || undefined,

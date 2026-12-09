@@ -1271,6 +1271,9 @@ function getContainerPreviewStyle(
 ): CSSProperties {
   const style = getNodeInlineStyle(node, device);
   if (style.display !== "none") style.display = "block";
+  style.minWidth = constrainCanvasMinWidth(style.minWidth);
+  style.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+  style.boxSizing = "border-box";
   return style;
 }
 
@@ -1464,8 +1467,8 @@ function getCanvasFlexItemStyle(
   const style = getNodeInlineStyle(node, device);
   const result: CSSProperties = {
     width: style.width,
-    minWidth: style.minWidth,
-    maxWidth: style.maxWidth,
+    minWidth: constrainCanvasMinWidth(style.minWidth),
+    maxWidth: constrainCanvasMaxWidth(style.maxWidth),
     flexGrow: style.flexGrow,
     flexShrink: style.flexShrink,
     flexBasis: style.flexBasis,
@@ -1507,15 +1510,39 @@ function getCanvasFlexItemStyle(
     result.flexGrow = 1;
     result.flexShrink = 1;
     result.flexBasis = "0%";
-    result.minWidth = 0;
-    result.maxWidth = "100%";
+    result.minWidth = "0";
+    result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
   } else if ((parentDisplay === "flex" && parentDirection.startsWith("column")) || parentDisplay === "grid" || parentDisplay === "block") {
     if (!style.width && widthMode === "default") result.width = "100%";
-    result.minWidth = style.minWidth || 0;
-    result.maxWidth = style.maxWidth || "100%";
+    result.minWidth = constrainCanvasMinWidth(style.minWidth);
+    result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
   }
 
   return result;
+}
+
+function constrainCanvasMaxWidth(value: CSSProperties["maxWidth"]): CSSProperties["maxWidth"] {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return `min(100%, ${value}px)`;
+  }
+  if (typeof value !== "string" || !value.trim()) return "100%";
+  const normalized = value.trim();
+  if (/^(none|auto|fit-content|max-content|min-content|stretch|initial|inherit|unset)$/i.test(normalized)) {
+    return "100%";
+  }
+  return `min(100%, ${normalized})`;
+}
+
+function constrainCanvasMinWidth(value: CSSProperties["minWidth"]): CSSProperties["minWidth"] {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return `min(100%, ${value}px)`;
+  }
+  if (typeof value !== "string" || !value.trim()) return "0";
+  const normalized = value.trim();
+  if (/^(none|auto|fit-content|max-content|min-content|stretch|initial|inherit|unset)$/i.test(normalized)) {
+    return "0";
+  }
+  return `min(100%, ${normalized})`;
 }
 
 /* -------------------------------------------------------

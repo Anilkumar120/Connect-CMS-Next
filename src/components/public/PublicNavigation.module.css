@@ -25,7 +25,9 @@
 }
 
 .headerInner {
-  max-width: var(--header-width-desktop, 1200px);
+  width: min(var(--header-width-desktop, 1200px), 100%);
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: var(--header-height-desktop, auto);
   margin: var(--header-margin-desktop, 0 auto);
   padding: var(--header-padding-desktop, 18px 24px);
@@ -37,6 +39,11 @@
   gap: var(--header-gap-desktop, 18px);
   position: relative;
   z-index: 1;
+}
+
+.headerInner > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .logo {
@@ -92,6 +99,7 @@
 .responsiveWidget {
   box-sizing: border-box;
   width: var(--widget-width-desktop, auto);
+  max-width: 100%;
   height: var(--widget-height-desktop, auto);
   padding: var(--widget-padding-desktop, 0);
   margin: var(--widget-margin-desktop, 0);

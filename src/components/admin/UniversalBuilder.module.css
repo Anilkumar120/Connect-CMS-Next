@@ -487,9 +487,10 @@
 
 .canvas {
   width: 100%;
+  min-width: 0;
   min-height: calc(100vh - 145px);
   margin: 0 auto;
-  overflow: visible;
+  overflow-x: clip;
   background: #ffffff;
   box-shadow: 0 3px 18px rgba(15, 23, 42, 0.09);
   transition: width 0.2s ease;
@@ -530,12 +531,20 @@
 }
 
 .canvasElements {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 400px;
   padding: 20px;
+  overflow-x: clip;
 }
 
 .canvasNode {
   position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 14px;
   border: 1px solid transparent;
   background: transparent;
@@ -544,6 +553,8 @@
 .containerElements {
   box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 30px;
   padding: 0;
 }
@@ -662,6 +673,9 @@
 
 .nodePreview {
   position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   min-height: 30px;
   overflow: visible;
 }
