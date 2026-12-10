@@ -204,6 +204,8 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       title: "Image Box Title",
       description: "Image description",
       imagePosition: "top",
+      imageAlignment: "center",
+      contentAlignment: "center",
     },
   },
   {

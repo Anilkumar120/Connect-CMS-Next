@@ -262,6 +262,13 @@ export type BuilderStyleInteraction = {
   filters?: BuilderFilters;
 };
 
+export type BuilderImageBoxTextStyle = {
+  color?: string;
+  hoverColor?: string;
+  typography?: BuilderTypography;
+  hoverTypography?: BuilderTypography;
+};
+
 export type BuilderMask = {
   enabled?: boolean;
   shape?: string;
@@ -322,6 +329,8 @@ export type BuilderStyle = {
   styleMargin?: ResponsiveValue<BuilderSpacing>;
 
   typography?: BuilderTypography;
+  imageBoxTitle?: BuilderImageBoxTextStyle;
+  imageBoxDescription?: BuilderImageBoxTextStyle;
 
   color?: string | ResponsiveValue<string>;
   colorHover?: string | ResponsiveValue<string>;

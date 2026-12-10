@@ -3123,6 +3123,8 @@ function PreviewNode({
 
   if (node.type === "image-box") {
     const position = String(props.imagePosition || "top");
+    const imageAlignment = String(props.imageAlignment || "center");
+    const contentAlignment = String(props.contentAlignment || "center");
     const imageSrc = safeMediaUrl(String(props.image || ""));
     const image = imageSrc ? (
       <img
@@ -3139,31 +3141,72 @@ function PreviewNode({
         <ImageIcon size={22} />
       </div>
     );
+    const imageBoxTitleStyle = resolvedStyles.imageBoxTitle || {};
+    const imageBoxDescriptionStyle = resolvedStyles.imageBoxDescription || {};
+    const imageBoxTextStyle = (
+      textStyle: typeof imageBoxTitleStyle,
+    ): CSSProperties =>
+      builderInteractionStyleCss(
+        {
+          color: hovered
+            ? textStyle.hoverColor || textStyle.color
+            : textStyle.color,
+          typography: hovered
+            ? { ...textStyle.typography, ...textStyle.hoverTypography }
+            : textStyle.typography,
+        },
+        device,
+      );
+    const imageAlignmentFlex =
+      imageAlignment === "left" || imageAlignment === "top"
+        ? "flex-start"
+        : imageAlignment === "right" || imageAlignment === "bottom"
+          ? "flex-end"
+          : "center";
     return (
       <div
         {...commonProps}
         style={{
           ...inlineStyle,
           display: widgetDisplay("flex"),
-          flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : "column"),
+          flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"),
           alignItems: inlineStyle.alignItems || "center",
           justifyContent: inlineStyle.justifyContent || "flex-start",
           flexWrap: inlineStyle.flexWrap || "nowrap",
           gap: inlineStyle.gap || 12,
         }}
       >
-        {props.link ? (
-          <a
-            href={String(props.link)}
-            target={props.linkTarget === "_blank" ? "_blank" : undefined}
-            rel={props.linkTarget === "_blank" ? "noopener noreferrer" : undefined}
-          >
-            {image}
-          </a>
-        ) : image}
-        <div>
-          <h3>{String(props.title || "Image Box")}</h3>
-          <p>{String(props.description || "")}</p>
+        <div
+          style={{
+            width: position === "top" || position === "bottom" ? "100%" : undefined,
+            textAlign: imageAlignment as CSSProperties["textAlign"],
+            alignSelf: position === "top" || position === "bottom" ? "stretch" : imageAlignmentFlex,
+          }}
+        >
+          {props.link ? (
+            <a
+              href={String(props.link)}
+              target={props.linkTarget === "_blank" ? "_blank" : undefined}
+              rel={props.linkTarget === "_blank" ? "noopener noreferrer" : undefined}
+            >
+              {image}
+            </a>
+          ) : image}
+        </div>
+        <div
+          style={{
+            width: position === "top" || position === "bottom" ? "100%" : undefined,
+            flex: position === "left" || position === "right" ? "1 1 0%" : undefined,
+            minWidth: 0,
+            textAlign: contentAlignment as CSSProperties["textAlign"],
+          }}
+        >
+          <h3 style={imageBoxTextStyle(imageBoxTitleStyle)}>
+            {String(props.title || "Image Box")}
+          </h3>
+          <p style={imageBoxTextStyle(imageBoxDescriptionStyle)}>
+            {String(props.description || "")}
+          </p>
           {props.caption ? <small>{String(props.caption)}</small> : null}
         </div>
       </div>
@@ -5033,6 +5076,9 @@ export default function UniversalBuilder({ target }: Props) {
   const [specialStyleStates, setSpecialStyleStates] = useState<
     Record<string, "normal" | "hover" | "active">
   >({});
+  const [imageBoxTextTarget, setImageBoxTextTarget] = useState<
+    "title" | "description"
+  >("title");
   const [menuItemScope, setMenuItemScope] = useState<"main" | "submenu">("main");
 
   const [loadedDocumentKey, setLoadedDocumentKey] = useState<string | null>(null);
@@ -6500,6 +6546,47 @@ export default function UniversalBuilder({ target }: Props) {
     commitRoot(
       updateTree(layout.root, selectedId, (node) => {
         const resolvedStyles = resolveBuilderStyles(node.styles, device);
+        if (node.type === "image-box") {
+          const styleKey =
+            imageBoxTextTarget === "title"
+              ? "imageBoxTitle"
+              : "imageBoxDescription";
+          const imageBoxTextStyle = resolvedStyles[styleKey] || {};
+          const typographyKey =
+            state === "normal" ? "typography" : "hoverTypography";
+          const typography = imageBoxTextStyle[typographyKey] || {};
+          const currentTypographyValue = typography[key];
+          const responsiveTypographyValue =
+            currentTypographyValue &&
+            typeof currentTypographyValue === "object" &&
+            ("desktop" in (currentTypographyValue as Record<string, unknown>) ||
+              "tablet" in (currentTypographyValue as Record<string, unknown>) ||
+              "mobile" in (currentTypographyValue as Record<string, unknown>))
+              ? (currentTypographyValue as Record<string, unknown>)
+              : currentTypographyValue === undefined
+                ? {}
+                : { desktop: currentTypographyValue };
+          const nextValue =
+            _responsive
+              ? { ...responsiveTypographyValue, [device]: value }
+              : value;
+          const nextTypography = {
+            ...typography,
+            [key]: nextValue,
+          } as BuilderTypography;
+          return {
+            ...node,
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              styleKey,
+              {
+                ...imageBoxTextStyle,
+                [typographyKey]: nextTypography,
+              },
+              device,
+            ),
+          };
+        }
         const typography =
           state === "normal"
             ? resolvedStyles.typography || {}
@@ -7409,6 +7496,21 @@ export default function UniversalBuilder({ target }: Props) {
 
     const node = selectedNode;
     const deviceProps = resolveBuilderProps(node.props, device);
+    const sideImagePosition = ["left", "right"].includes(
+      String(node.props.imagePosition),
+    );
+    const imageAlignmentValue = String(deviceProps.imageAlignment || "center");
+    const imageAlignmentControlValue = sideImagePosition
+      ? imageAlignmentValue === "left"
+        ? "top"
+        : imageAlignmentValue === "right"
+          ? "bottom"
+          : imageAlignmentValue
+      : imageAlignmentValue === "top"
+        ? "left"
+        : imageAlignmentValue === "bottom"
+          ? "right"
+          : imageAlignmentValue;
     const slideEntries = Array.isArray(node.props.slides)
       ? node.props.slides.map((slide) =>
           slide && typeof slide === "object"
@@ -8188,11 +8290,39 @@ export default function UniversalBuilder({ target }: Props) {
               <SelectControl
                 label="Image Position"
                 value={String(node.props.imagePosition || "top")}
-                options={["top", "left", "right"].map((value) => ({
+                options={["top", "bottom", "left", "right"].map((value) => ({
                   label: value,
                   value,
                 }))}
                 onChange={(value) => updateProps("imagePosition", value)}
+              />
+              <SegmentedControl
+                label="Image Alignment"
+                value={imageAlignmentControlValue}
+                options={
+                  sideImagePosition
+                    ? [
+                        { label: "", value: "top", title: "Top", icon: "ArrowUp" },
+                        { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                        { label: "", value: "bottom", title: "Bottom", icon: "ArrowDown" },
+                      ]
+                    : [
+                        { label: "", value: "left", title: "Left", icon: "AlignLeft" },
+                        { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                        { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                      ]
+                }
+                onChange={(value) => updateResponsiveProp("imageAlignment", value)}
+              />
+              <SegmentedControl
+                label="Content Alignment"
+                value={String(deviceProps.contentAlignment || "center")}
+                options={[
+                  { label: "", value: "left", title: "Left", icon: "AlignLeft" },
+                  { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                  { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                ]}
+                onChange={(value) => updateResponsiveProp("contentAlignment", value)}
               />
             </>
           )}
@@ -9973,6 +10103,14 @@ export default function UniversalBuilder({ target }: Props) {
     const node = selectedNode;
     const deviceProps = resolveBuilderProps(node.props, device);
     const resolvedNodeStyles = resolveBuilderStyles(node.styles, device);
+    const imageBoxTextStyleKey =
+      imageBoxTextTarget === "title"
+        ? "imageBoxTitle"
+        : "imageBoxDescription";
+    const imageBoxTextStyle =
+      node.type === "image-box"
+        ? resolvedNodeStyles[imageBoxTextStyleKey] || {}
+        : undefined;
     const textColorState = getStyleGroupState("textColor");
     const backgroundState = getStyleGroupState("background");
     const typographyState = getStyleGroupState("typography");
@@ -10040,23 +10178,55 @@ export default function UniversalBuilder({ target }: Props) {
 
     const gradient = background.gradient || {};
     const textColorStyle =
-      textColorState === "normal"
-        ? resolvedNodeStyles.color
-        : resolveBuilderStyleInteraction(
-            resolvedNodeStyles,
-            textColorState,
-          ).color;
+      node.type === "image-box"
+        ? textColorState === "normal"
+          ? imageBoxTextStyle?.color
+          : imageBoxTextStyle?.hoverColor
+        : textColorState === "normal"
+          ? resolvedNodeStyles.color
+          : resolveBuilderStyleInteraction(
+              resolvedNodeStyles,
+              textColorState,
+            ).color;
     const currentTextColor = getResponsiveScalar(
       textColorStyle,
       device,
     );
     const typographyStyle =
-      typographyState === "normal"
-        ? resolvedNodeStyles.typography || {}
-        : resolveBuilderStyleInteraction(
-            resolvedNodeStyles,
-            typographyState,
-          ).typography || {};
+      node.type === "image-box"
+        ? typographyState === "normal"
+          ? imageBoxTextStyle?.typography || {}
+          : imageBoxTextStyle?.hoverTypography || {}
+        : typographyState === "normal"
+          ? resolvedNodeStyles.typography || {}
+          : resolveBuilderStyleInteraction(
+              resolvedNodeStyles,
+              typographyState,
+            ).typography || {};
+    const updateImageBoxTextColor = (value: string) => {
+      if (!selectedId) return;
+      const styleKey = imageBoxTextStyleKey;
+      const colorKey =
+        textColorState === "normal" ? "color" : "hoverColor";
+      commitRoot(
+        updateTree(layout.root, selectedId, (currentNode) => {
+          const currentStyles = resolveBuilderStyles(
+            currentNode.styles,
+            device,
+          );
+          const currentTextStyle = currentStyles[styleKey] || {};
+          return {
+            ...currentNode,
+            styles: setBuilderStyleForDevice(
+              currentNode.styles,
+              styleKey,
+              { ...currentTextStyle, [colorKey]: value },
+              device,
+            ),
+          };
+        }),
+      );
+    };
     const opacityStyle =
       opacityState === "normal"
         ? resolvedNodeStyles.opacity
@@ -10513,7 +10683,27 @@ export default function UniversalBuilder({ target }: Props) {
             />
           ))}
         </ControlGroup>
-        {!["menu", "tabs", "post-tabs"].includes(node.type) ? (
+        {node.type === "image-box" ? (
+          <ControlGroup title="Image Box Text" defaultOpen>
+            <SelectControl
+              label="Text Element"
+              value={imageBoxTextTarget}
+              options={[
+                { label: "Title", value: "title" },
+                { label: "Description", value: "description" },
+              ]}
+              onChange={(value) =>
+                setImageBoxTextTarget(value as "title" | "description")
+              }
+            />
+            {renderStyleStateControl("textColor")}
+            <ColorControl
+              label={textColorState === "normal" ? "Text Color" : "Hover Text Color"}
+              value={String(currentTextColor || "")}
+              onChange={updateImageBoxTextColor}
+            />
+          </ControlGroup>
+        ) : !["menu", "tabs", "post-tabs"].includes(node.type) ? (
           <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
             {renderStyleStateControl("textColor")}
             <ColorControl
@@ -10925,7 +11115,13 @@ export default function UniversalBuilder({ target }: Props) {
           ) : null}
         </ControlGroup>
 
-        <ControlGroup title="Typography">
+        <ControlGroup
+          title={
+            node.type === "image-box"
+              ? `${imageBoxTextTarget === "title" ? "Title" : "Description"} Typography`
+              : "Typography"
+          }
+        >
           {renderStyleStateControl("typography")}
           <SelectControl
             label="Global Font Token"

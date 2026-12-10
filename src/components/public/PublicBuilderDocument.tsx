@@ -636,6 +636,24 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(root, "flex-direction", position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column");
         add(root, "align-items", "center");
       }
+      if (node.type === "image-box") {
+        const imageAlignment = String(widgetProps.imageAlignment || "center");
+        add(root, "--builder-prop-image-box-image-alignment", imageAlignment);
+        add(
+          root,
+          "--builder-prop-image-box-image-align-self",
+          imageAlignment === "left" || imageAlignment === "top"
+            ? "flex-start"
+            : imageAlignment === "right" || imageAlignment === "bottom"
+              ? "flex-end"
+              : "center",
+        );
+        add(
+          root,
+          "--builder-prop-image-box-content-alignment",
+          widgetProps.contentAlignment || "center",
+        );
+      }
       if (node.type === "social-icons" && Object.prototype.hasOwnProperty.call(responsivePropValues, "shape")) {
         const selectedShape = responsivePropValues.shape;
         add(root, "--builder-prop-shape-radius", selectedShape === "square" ? "4px" : selectedShape === "rounded" ? "10px" : "999px");
@@ -718,6 +736,53 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
       else if (node.advanced?.hideOnDesktop) add(root, "display", layoutTypes.has(node.type) ? "block" : (rawNodeStyle.display as string) || "block");
 
       const selectorRules: string[] = [];
+      if (node.type === "image-box") {
+        const addImageBoxTextStyles = (
+          target: "title" | "description",
+          textStyle: BuilderStyle["imageBoxTitle"],
+          hover: boolean,
+        ) => {
+          if (!textStyle) return;
+          const declarations = new Map<string, string>();
+          const addDeclaration = (property: string, value: unknown) => {
+            const normalized = cssValue(value);
+            if (normalized !== undefined) declarations.set(property, normalized);
+          };
+          addDeclaration("color", hover ? textStyle.hoverColor : textStyle.color);
+          const typography = hover
+            ? textStyle.hoverTypography
+            : textStyle.typography;
+          if (typography) {
+            addDeclaration("font-family", typography.fontFamily);
+            addDeclaration("font-size", responsive(typography.fontSize, device));
+            addDeclaration("font-weight", typography.fontWeight);
+            addDeclaration("line-height", typography.lineHeight);
+            addDeclaration("letter-spacing", typography.letterSpacing);
+            addDeclaration("word-spacing", typography.wordSpacing);
+            addDeclaration("font-style", typography.fontStyle);
+            addDeclaration("text-transform", typography.textTransform);
+            addDeclaration("text-decoration", typography.textDecoration);
+            addDeclaration("text-align", responsive(typography.textAlign, device));
+            addDeclaration("text-shadow", typography.textShadow);
+            addDeclaration("-webkit-text-stroke", typography.textStroke);
+          }
+          if (!declarations.size) return;
+          const elementSelector =
+            `${selector} [data-builder-image-box-${target}]`;
+          const selectorText = hover
+            ? `${selector}:hover [data-builder-image-box-${target}]`
+            : elementSelector;
+          selectorRules.push(
+            `${selectorText}{${[...declarations.entries()]
+              .map(([property, value]) => `${property}:${value}`)
+              .join(";")}}`,
+          );
+        };
+        addImageBoxTextStyles("title", style.imageBoxTitle, false);
+        addImageBoxTextStyles("description", style.imageBoxDescription, false);
+        addImageBoxTextStyles("title", style.imageBoxTitle, true);
+        addImageBoxTextStyles("description", style.imageBoxDescription, true);
+      }
       if (root.size) {
         selectorRules.push(`${selector}{${[...root.entries()].map(([key, value]) => `${key.startsWith("--") ? key : `--builder-style-${key}`}:${value}`).join(";")}}`);
       }
@@ -1563,9 +1628,26 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       />
     ) : null;
     const target = props.linkTarget === "_blank" ? "_blank" : undefined;
-    return <div key={node.id} {...common} style={{ ...style, display: style.display || "flex", flexDirection: style.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : "column"), alignItems: style.alignItems || "center", justifyContent: style.justifyContent || "flex-start", flexWrap: style.flexWrap || "nowrap", gap: style.gap || "12px" }}>
-      {img ? (props.link ? <a href={link(props.link)} target={target} rel={target ? "noopener noreferrer" : undefined}>{img}</a> : img) : null}
-      <div><h3>{stringProp("title")}</h3><p>{stringProp("description")}</p>{props.caption ? <small>{stringProp("caption")}</small> : null}</div>
+    return <div key={node.id} {...common} style={{ ...style, display: style.display || "flex", flexDirection: style.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"), alignItems: style.alignItems || "center", justifyContent: style.justifyContent || "flex-start", flexWrap: style.flexWrap || "nowrap", gap: style.gap || "12px" }}>
+      <div style={{
+        width: position === "top" || position === "bottom" ? "100%" : undefined,
+        textAlign: "var(--builder-prop-image-box-image-alignment, center)" as CSSProperties["textAlign"],
+        alignSelf: position === "top" || position === "bottom"
+          ? "stretch"
+          : "var(--builder-prop-image-box-image-align-self, center)",
+      }}>
+        {img ? (props.link ? <a href={link(props.link)} target={target} rel={target ? "noopener noreferrer" : undefined}>{img}</a> : img) : null}
+      </div>
+      <div style={{
+        width: position === "top" || position === "bottom" ? "100%" : undefined,
+        flex: position === "left" || position === "right" ? "1 1 0%" : undefined,
+        minWidth: 0,
+        textAlign: "var(--builder-prop-image-box-content-alignment, center)" as CSSProperties["textAlign"],
+      }}>
+        <h3 data-builder-image-box-title="true">{stringProp("title")}</h3>
+        <p data-builder-image-box-description="true">{stringProp("description")}</p>
+        {props.caption ? <small>{stringProp("caption")}</small> : null}
+      </div>
     </div>;
   }
   if (node.type === "divider") {
