@@ -1,11 +1,11 @@
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
 import type { CSSProperties } from "react";
 
 type Props = {
   postType?: string;
   count?: number;
   columns?: number;
+  slidesPerView?: number;
   category?: string;
   orderBy?: string;
   order?: string;
@@ -41,6 +41,7 @@ export default async function PublicBuilderPosts({
   postType = "post",
   count = 6,
   columns = 3,
+  slidesPerView = 3,
   category = "",
   orderBy = "date",
   order = "desc",
@@ -61,14 +62,20 @@ export default async function PublicBuilderPosts({
 }: Props) {
   const safeCount = Math.max(1, Math.min(24, Math.floor(Number(count) || 6)));
   const safeColumns = Math.max(1, Math.min(6, Math.floor(Number(columns) || 3)));
-  const direction: Prisma.SortOrder = order === "asc" ? "asc" : "desc";
-  const orderByClause: Prisma.PostOrderByWithRelationInput =
+  const safeSlidesPerView = Math.max(1, Math.min(6, Math.floor(Number(slidesPerView) || 3)));
+  const carouselGapExpression = "var(--builder-style-gap, var(--builder-prop-gap, 18px))";
+  const carouselGapSubtractions = Array.from({ length: safeSlidesPerView - 1 }, () => carouselGapExpression).join(" - ");
+  const carouselCardBasis = safeSlidesPerView === 1
+    ? "100%"
+    : `calc((100% - ${carouselGapSubtractions}) / ${safeSlidesPerView})`;
+  const direction = order === "asc" ? "asc" as const : "desc" as const;
+  const orderByClause =
     orderBy === "title"
       ? { title: direction }
       : orderBy === "created"
         ? { createdAt: direction }
         : { publishedAt: direction };
-  const where: Prisma.PostWhereInput = {
+  const where = {
     status: "PUBLISHED" as const,
     deletedAt: null,
     ...(postType && postType !== "post"
@@ -140,7 +147,7 @@ export default async function PublicBuilderPosts({
           ? `/content/${encodeURIComponent(postType)}/${encodeURIComponent(post.slug)}`
           : `/blog/${encodeURIComponent(post.slug)}`;
         return (
-          <article key={post.id} style={{ ...cardStyle, ...(layout === "carousel" ? { flex: "0 0 min(82%, 340px)" } : {}) }}>
+          <article key={post.id} style={{ ...cardStyle, ...(layout === "carousel" ? { flex: `0 0 var(--builder-loop-carousel-slide-basis, ${carouselCardBasis})` } : {}) }}>
             {showImage && image ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={image} alt={post.title} style={{ display: "block", width: "100%", height: imageHeight, objectFit: "cover" }} />

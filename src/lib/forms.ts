@@ -7,10 +7,23 @@ export type FormField = {
   placeholder?: string;
   options?: string[];
 
-  // Additional field settings
+  // Elementor-style field settings. Existing fields remain readable.
   min?: number;
   max?: number;
   content?: string;
+  defaultValue?: string;
+  columnWidth?: number;
+  columnWidthTablet?: number;
+  columnWidthMobile?: number;
+  siteKey?: string;
+  minimumScore?: number;
+  rows?: number;
+  acceptanceText?: string;
+  allowedFileTypes?: string;
+  maxFileSize?: number;
+  multiple?: boolean;
+  helpText?: string;
+  cssClass?: string;
 };
 
 export const FORM_FIELD_TYPES = [
@@ -58,6 +71,36 @@ export const FORM_FIELD_TYPES = [
   "consent",
   "rating",
   "scale",
+  "password",
+
+  // Elementor Form anti-spam fields
+  "recaptcha",
+  "recaptcha_v3",
+  "honeypot",
+] as const;
+
+/** New field choices shown in the visual builders (labels follow Elementor's Form widget terminology). */
+export const ELEMENTOR_FORM_FIELD_OPTIONS = [
+  { label: "Text", value: "text" },
+  { label: "Email", value: "email" },
+  { label: "Textarea", value: "paragraph" },
+  { label: "URL", value: "url" },
+  { label: "Tel", value: "telephone" },
+  { label: "Radio", value: "radio" },
+  { label: "Select", value: "dropdown" },
+  { label: "Checkbox", value: "checkbox" },
+  { label: "Acceptance", value: "consent" },
+  { label: "Number", value: "number" },
+  { label: "Date", value: "date" },
+  { label: "Time", value: "time" },
+  { label: "File Upload", value: "file" },
+  { label: "Password", value: "password" },
+  { label: "HTML", value: "html" },
+  { label: "Hidden", value: "hidden" },
+  { label: "Step", value: "page-break" },
+  { label: "reCAPTCHA", value: "recaptcha" },
+  { label: "reCAPTCHA V3", value: "recaptcha_v3" },
+  { label: "Honeypot", value: "honeypot" },
 ] as const;
 
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
@@ -67,6 +110,9 @@ export const NON_INPUT_FIELD_TYPES = [
   "divider",
   "section",
   "page-break",
+  "recaptcha",
+  "recaptcha_v3",
+  "honeypot",
 ] as const;
 
 export function isNonInputField(type: string): boolean {
@@ -123,6 +169,43 @@ export function getFormFields(value: unknown): FormField[] {
         typeof field.content === "string"
           ? field.content
           : "",
+      defaultValue:
+        typeof field.defaultValue === "string"
+          ? field.defaultValue
+          : "",
+      columnWidth:
+        typeof field.columnWidth === "number" &&
+        [3, 4, 6, 8, 9, 12].includes(field.columnWidth)
+          ? field.columnWidth
+          : 12,
+      columnWidthTablet:
+        typeof field.columnWidthTablet === "number" && [3, 4, 6, 8, 9, 12].includes(field.columnWidthTablet)
+          ? field.columnWidthTablet : undefined,
+      columnWidthMobile:
+        typeof field.columnWidthMobile === "number" && [3, 4, 6, 8, 9, 12].includes(field.columnWidthMobile)
+          ? field.columnWidthMobile : undefined,
+      siteKey: typeof field.siteKey === "string" ? field.siteKey.slice(0, 255) : undefined,
+      minimumScore: typeof field.minimumScore === "number" && Number.isFinite(field.minimumScore)
+        ? Math.max(0.1, Math.min(0.9, field.minimumScore)) : undefined,
+      rows:
+        typeof field.rows === "number" && Number.isFinite(field.rows)
+          ? Math.max(2, Math.min(20, field.rows))
+          : undefined,
+      acceptanceText:
+        typeof field.acceptanceText === "string"
+          ? field.acceptanceText
+          : undefined,
+      allowedFileTypes:
+        typeof field.allowedFileTypes === "string"
+          ? field.allowedFileTypes
+          : undefined,
+      maxFileSize:
+        typeof field.maxFileSize === "number" && Number.isFinite(field.maxFileSize)
+          ? Math.max(1, Math.min(10, field.maxFileSize))
+          : undefined,
+      multiple: field.multiple === true,
+      helpText: typeof field.helpText === "string" ? field.helpText : undefined,
+      cssClass: typeof field.cssClass === "string" ? field.cssClass : undefined,
     }));
 }
 

@@ -43,7 +43,7 @@ import {
 
 import { CSS } from "@dnd-kit/utilities";
 
-import { FORM_FIELD_TYPES, type FormField } from "@/lib/forms";
+import { ELEMENTOR_FORM_FIELD_OPTIONS, type FormField } from "@/lib/forms";
 import styles from "./FormsManager.module.css";
 
 type FormStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
@@ -150,12 +150,12 @@ const DEFAULT_BUILDER_SETTINGS: FormBuilderSettings = {
 
 const SHORTCODE = (id: string) => `[connect_form id="${id}"]`;
 
-const OPTION_FIELD_TYPES = ["dropdown", "multi-select", "radio", "multiple-choice"];
+const OPTION_FIELD_TYPES = ["dropdown", "select", "multi-select", "radio", "multiple-choice"];
 const RANGE_FIELD_TYPES = ["number", "rating", "scale"];
 const PLACEHOLDER_FIELD_TYPES = [
   "text", "paragraph", "name", "email", "number", "telephone", "url",
   "dropdown", "multi-select", "address", "city", "state", "country",
-  "postal-code", "signature",
+  "postal-code", "signature", "password",
 ];
 const COLUMN_WIDTHS = [3, 4, 6, 8, 9, 12];
 
@@ -409,9 +409,12 @@ function SortableField({ field, updateField, removeField, duplicateField }: Sort
           value={field.type}
           onChange={(event) => updateField(field.id, { type: event.target.value as FormField["type"] })}
         >
-          {FORM_FIELD_TYPES.map((type) => (
-            <option key={type} value={type}>{type}</option>
+          {ELEMENTOR_FORM_FIELD_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
           ))}
+          {!ELEMENTOR_FORM_FIELD_OPTIONS.some((option) => option.value === field.type) && (
+            <option value={field.type}>Legacy field: {field.type}</option>
+          )}
         </select>
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>

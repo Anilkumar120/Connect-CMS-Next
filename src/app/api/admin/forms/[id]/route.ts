@@ -1,4 +1,4 @@
-﻿
+
 import { NextResponse, type NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -42,10 +42,23 @@ const fieldSchema = z.object({
     })
     .optional(),
 
-  // Advanced field settings
+  // Elementor-style field settings; optional so earlier saved forms remain valid.
   min: z.number().finite().optional(),
   max: z.number().finite().optional(),
   content: z.string().max(20000).optional(),
+  defaultValue: z.string().max(5000).optional(),
+  columnWidth: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).optional(),
+  columnWidthTablet: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).optional(),
+  columnWidthMobile: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).optional(),
+  siteKey: z.string().max(255).optional(),
+  minimumScore: z.number().finite().min(0.1).max(0.9).optional(),
+  rows: z.number().int().min(2).max(20).optional(),
+  acceptanceText: z.string().max(2000).optional(),
+  allowedFileTypes: z.string().max(500).optional(),
+  maxFileSize: z.number().finite().min(1).max(10).optional(),
+  multiple: z.boolean().optional(),
+  helpText: z.string().max(2000).optional(),
+  cssClass: z.string().max(500).optional(),
 }).superRefine((field, context) => {
   if (
     field.min !== undefined &&

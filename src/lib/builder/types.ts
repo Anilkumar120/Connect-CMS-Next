@@ -135,20 +135,33 @@ export type BuilderBackground = {
   slideshowTransitionDuration?: number;
 };
 
+export type BuilderBorderStyle =
+  | "none"
+  | "solid"
+  | "dashed"
+  | "dotted"
+  | "double";
+
 export type BuilderBorder = {
-  style?:
-    | "none"
-    | "solid"
-    | "dashed"
-    | "dotted"
-    | "double";
+  /** Legacy shared controls remain supported for previously saved documents. */
+  style?: BuilderBorderStyle;
   width?: string;
   color?: string | ResponsiveValue<string>;
   radius?: ResponsiveValue<string>;
+  /** Linked width mode mirrors Elementor's chain control. */
+  linked?: boolean;
+  /** Per-side widths override the legacy shared width. */
   topWidth?: string;
   rightWidth?: string;
   bottomWidth?: string;
   leftWidth?: string;
+  /** Linked/unlinked corner radius mode. */
+  radiusLinked?: boolean;
+  /** Independent responsive corner radii; legacy `radius` remains the fallback. */
+  topLeftRadius?: ResponsiveValue<string>;
+  topRightRadius?: ResponsiveValue<string>;
+  bottomRightRadius?: ResponsiveValue<string>;
+  bottomLeftRadius?: ResponsiveValue<string>;
 };
 
 export type BuilderFilters = {
@@ -269,6 +282,11 @@ export type BuilderImageBoxTextStyle = {
   hoverTypography?: BuilderTypography;
 };
 
+export type BuilderImageBoxImageStyle = {
+  border?: BuilderBorder;
+  hoverBorder?: BuilderBorder;
+};
+
 export type BuilderMask = {
   enabled?: boolean;
   shape?: string;
@@ -331,6 +349,7 @@ export type BuilderStyle = {
   typography?: BuilderTypography;
   imageBoxTitle?: BuilderImageBoxTextStyle;
   imageBoxDescription?: BuilderImageBoxTextStyle;
+  imageBoxImage?: BuilderImageBoxImageStyle;
 
   color?: string | ResponsiveValue<string>;
   colorHover?: string | ResponsiveValue<string>;

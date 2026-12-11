@@ -101,6 +101,7 @@ import {
   builderSpacingCss,
   combineBuilderSpacing,
 } from "@/lib/builder/spacing";
+import { builderBorderToCss } from "@/lib/builder/border";
 import {
   resolveBuilderStyleInteraction,
   resolveBuilderProps,
@@ -123,6 +124,7 @@ import type {
   BuilderBackground,
   BuilderTypography,
   BuilderBorder,
+  ResponsiveValue,
   BuilderStyle,
   BuilderStyleInteraction,
   BuilderStyleInteractionState,
@@ -865,80 +867,52 @@ function backgroundToCss(
 
   const result: CSSProperties = {};
   const isImageBackground = background.type === "image";
-
   const backgroundColor = getResponsiveScalar(background.color, device);
-  if (backgroundColor) {
-    result.backgroundColor = backgroundColor;
-  }
+  if (backgroundColor) result.backgroundColor = backgroundColor;
 
+  const layers: string[] = [];
   if (background.type === "gradient") {
     const gradient = background.gradient;
-
     if (gradient?.stops?.length) {
-      const stops = gradient.stops
-        .map((stop) => `${stop.color} ${stop.position}%`)
-        .join(", ");
-
-      result.backgroundImage =
+      const stops = gradient.stops.map((stop) => `${stop.color} ${stop.position}%`).join(", ");
+      layers.push(
         gradient.type === "radial"
           ? `radial-gradient(${gradient.position || "center"}, ${stops})`
-          : `linear-gradient(${gradient.angle ?? 180}deg, ${stops})`;
+          : `linear-gradient(${gradient.angle ?? 135}deg, ${stops})`,
+      );
     } else if (gradient) {
-      result.backgroundImage = `linear-gradient(${gradient.angle ?? 135}deg, ${gradient.color1 || "#3984e8"}, ${gradient.color2 || "#0c2f55"})`;
+      layers.push(`linear-gradient(${gradient.angle ?? 135}deg, ${gradient.color1 || "#3984e8"}, ${gradient.color2 || "#0c2f55"})`);
     }
   }
 
-  if (
-    (background.type === "image" && background.image) ||
-    background.overlayImage
-  ) {
-    const url = safeMediaUrl(background.image || "");
-    const overlayImage = safeMediaUrl(background.overlayImage || "");
-    if (url || overlayImage) {
-      const layers = url ? [`url(${JSON.stringify(url)})`] : [];
-      if (overlayImage) layers.unshift(`url(${JSON.stringify(overlayImage)})`);
-      if (background.overlayColor && (background.overlayOpacity ?? 0) > 0) {
-        const opacity = Math.max(
-          0,
-          Math.min(1, background.overlayOpacity || 0),
-        );
-        const overlayColor =
-          `color-mix(in srgb, ${background.overlayColor} ${Math.round(opacity * 100)}%, transparent)`;
-        layers.unshift(
-          `linear-gradient(${overlayColor}, ${overlayColor})`,
-        );
-      }
-      result.backgroundImage = layers.join(", ");
-    }
-  }
+  const image = isImageBackground ? safeMediaUrl(background.image || "") : "";
+  const overlayImage = safeMediaUrl(background.overlayImage || "");
+  if (image) layers.push(`url(${JSON.stringify(image)})`);
+  if (overlayImage) layers.unshift(`url(${JSON.stringify(overlayImage)})`);
 
-  if (background.position || isImageBackground) {
+  const overlayOpacity = Math.max(0, Math.min(1, Number(background.overlayOpacity) || 0));
+  if (background.overlayColor && overlayOpacity > 0) {
+    const overlayColor = `color-mix(in srgb, ${background.overlayColor} ${Math.round(overlayOpacity * 100)}%, transparent)`;
+    layers.unshift(`linear-gradient(${overlayColor}, ${overlayColor})`);
+  }
+  if (layers.length) result.backgroundImage = layers.join(", ");
+
+  if (background.position || isImageBackground || overlayImage) {
     result.backgroundPosition = background.position || "center center";
   }
-
   if (background.positionX || background.positionY) {
     result.backgroundPosition = `${getResponsiveScalar(background.positionX, device) || "50%"} ${getResponsiveScalar(background.positionY, device) || "50%"}`;
   }
-
-  if (background.size || isImageBackground) {
-    result.backgroundSize = background.size || "contain";
+  if (background.size || isImageBackground || overlayImage) result.backgroundSize = background.size || "contain";
+  if (background.repeat || isImageBackground || overlayImage) {
+    result.backgroundRepeat = (background.repeat || "no-repeat") as CSSProperties["backgroundRepeat"];
   }
-
-  if (background.repeat || isImageBackground) {
-    result.backgroundRepeat =
-      (background.repeat || "no-repeat") as CSSProperties["backgroundRepeat"];
+  if (background.attachment || isImageBackground || overlayImage) {
+    result.backgroundAttachment = (background.attachment || "scroll") as CSSProperties["backgroundAttachment"];
   }
-
-  if (background.attachment || isImageBackground) {
-    result.backgroundAttachment =
-      (background.attachment || "scroll") as CSSProperties["backgroundAttachment"];
-  }
-
   if (background.blendMode) {
-    result.backgroundBlendMode =
-      background.blendMode as CSSProperties["backgroundBlendMode"];
+    result.backgroundBlendMode = background.blendMode as CSSProperties["backgroundBlendMode"];
   }
-
   return result;
 }
 
@@ -965,16 +939,7 @@ function builderInteractionStyleCss(
   Object.assign(style, backgroundToCss(interaction.background, device));
 
   const border = interaction.border;
-  if (border) {
-    if (border.style !== undefined) style.borderStyle = border.style;
-    if (border.width !== undefined) style.borderWidth = border.width;
-    if (border.color !== undefined) {
-      style.borderColor = getResponsiveScalar(border.color, device);
-    }
-    if (border.radius !== undefined) {
-      style.borderRadius = getResponsiveValue(border.radius, device);
-    }
-  }
+  if (border) Object.assign(style, builderBorderToCss(border, device));
 
   const typography = interaction.typography;
   if (typography) {
@@ -1102,14 +1067,7 @@ function getNodeInlineStyle(
 
   Object.assign(style, backgroundToCss(s.background, device));
 
-  if (s.border?.style && s.border.style !== "none") {
-    style.borderStyle = s.border.style;
-    style.borderWidth = s.border.width || "1px";
-    style.borderColor =
-      getResponsiveScalar(s.border.color, device) || "#dbe3ed";
-  }
-
-  put("borderRadius", getResponsiveValue(s.border?.radius, device));
+  if (s.border) Object.assign(style, builderBorderToCss(s.border, device));
 
   put("boxShadow", s.boxShadow);
   put("opacity", s.opacity);
@@ -1252,12 +1210,12 @@ function getContainerChildrenStyle(
     const childCount = Math.max(1, Math.min(6, node.children?.length || 2));
     childrenStyle.gridTemplateColumns = `repeat(${childCount}, minmax(0, 1fr))`;
   }
-  if (node.type === "section" && responsiveProps.contentWidth !== "full") {
+  if ((node.type === "section" || node.type === "container") && responsiveProps.contentWidth !== "full") {
     childrenStyle.width = "100%";
     childrenStyle.maxWidth = String(responsiveProps.containerWidth || "1200px");
     childrenStyle.marginLeft = "auto";
     childrenStyle.marginRight = "auto";
-  } else if (node.type === "section") {
+  } else if (node.type === "section" || node.type === "container") {
     childrenStyle.width = "100%";
     childrenStyle.maxWidth = "none";
   }
@@ -2041,6 +1999,205 @@ function UnitControl({
     </Field>
   );
 }
+
+
+function BorderWidthControls({
+  border,
+  onChange,
+}: {
+  border: BuilderBorder;
+  onChange: (patch: Partial<BuilderBorder>) => void;
+}) {
+  const sides = ["top", "right", "bottom", "left"] as const;
+  const readWidth = (side: (typeof sides)[number]) => {
+    const sideValue = border[`${side}Width` as keyof BuilderBorder];
+    if (typeof sideValue === "string") return sideValue;
+    return border.width || (border.style && border.style !== "none" ? "1px" : "0px");
+  };
+  const widths = sides.map(readWidth);
+  const linked = border.linked ?? widths.every((value) => value === widths[0]);
+
+  const updateSide = (side: (typeof sides)[number], value: string) => {
+    if (linked) {
+      onChange({
+        linked: true,
+        width: value,
+        topWidth: value,
+        rightWidth: value,
+        bottomWidth: value,
+        leftWidth: value,
+      });
+    } else {
+      onChange({ [`${side}Width`]: value, linked: false } as Partial<BuilderBorder>);
+    }
+  };
+
+  const toggleLinked = () => {
+    if (linked) {
+      onChange({
+        linked: false,
+        topWidth: readWidth("top"),
+        rightWidth: readWidth("right"),
+        bottomWidth: readWidth("bottom"),
+        leftWidth: readWidth("left"),
+      });
+      return;
+    }
+    const commonWidth = readWidth("top");
+    onChange({
+      linked: true,
+      width: commonWidth,
+      topWidth: commonWidth,
+      rightWidth: commonWidth,
+      bottomWidth: commonWidth,
+      leftWidth: commonWidth,
+    });
+  };
+
+  return (
+    <div style={{ marginBottom: 13, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 7 }}>
+        <span style={{ color: "#334155", fontSize: 12, fontWeight: 600 }}>Border Width</span>
+        <button
+          type="button"
+          onClick={toggleLinked}
+          aria-pressed={linked}
+          title={linked ? "Unlink border sides" : "Link all border sides"}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 5,
+            border: `1px solid ${linked ? "#93c5fd" : "#cbd5e1"}`,
+            borderRadius: 6,
+            background: linked ? "#eff6ff" : "#fff",
+            color: linked ? "#1d4ed8" : "#475569",
+            padding: "5px 8px",
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {linked ? <Link2 size={13} /> : <Unlink size={13} />}
+          {linked ? "Linked" : "Unlinked"}
+        </button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0 10px" }}>
+        <UnitControl label="Top" value={readWidth("top")} onChange={(value) => updateSide("top", value)} allowAuto={false} />
+        <UnitControl label="Right" value={readWidth("right")} onChange={(value) => updateSide("right", value)} allowAuto={false} />
+        <UnitControl label="Bottom" value={readWidth("bottom")} onChange={(value) => updateSide("bottom", value)} allowAuto={false} />
+        <UnitControl label="Left" value={readWidth("left")} onChange={(value) => updateSide("left", value)} allowAuto={false} />
+      </div>
+      <p style={{ margin: "-3px 0 0", color: "#64748b", fontSize: 10, lineHeight: 1.4 }}>
+        {linked ? "All four sides change together. Unlink to set each side separately." : "Each side has its own width. Link to apply one width to all sides."}
+      </p>
+    </div>
+  );
+}
+
+
+function BorderRadiusControls({
+  border,
+  device,
+  onChange,
+}: {
+  border: BuilderBorder;
+  device: BuilderDevice;
+  onChange: (patch: Partial<BuilderBorder>) => void;
+}) {
+  const corners = [
+    ["topLeftRadius", "Top Left"],
+    ["topRightRadius", "Top Right"],
+    ["bottomRightRadius", "Bottom Right"],
+    ["bottomLeftRadius", "Bottom Left"],
+  ] as const;
+  type CornerKey = (typeof corners)[number][0];
+  const asResponsive = (value: ResponsiveValue<string> | string | undefined): ResponsiveValue<string> =>
+    typeof value === "string" ? { desktop: value } : value || {};
+  const sharedRadius = String(getResponsiveValue(border.radius, device) ?? "0px");
+  const readCorner = (key: CornerKey) =>
+    String(getResponsiveValue(border[key], device) ?? sharedRadius);
+  const values = corners.map(([key]) => readCorner(key));
+  const linked = border.radiusLinked ?? values.every((value) => value === values[0]);
+
+  const writeAll = (value: string, nextLinked: boolean) => {
+    const patch: Partial<BuilderBorder> = {
+      radius: { ...asResponsive(border.radius), [device]: value },
+      radiusLinked: nextLinked,
+    };
+    for (const [key] of corners) {
+      patch[key] = { ...asResponsive(border[key]), [device]: value };
+    }
+    onChange(patch);
+  };
+
+  const updateCorner = (key: CornerKey, value: string) => {
+    if (linked) {
+      writeAll(value, true);
+      return;
+    }
+    onChange({
+      [key]: { ...asResponsive(border[key]), [device]: value },
+      radiusLinked: false,
+    } as Partial<BuilderBorder>);
+  };
+
+  const toggleLinked = () => {
+    if (linked) {
+      const patch: Partial<BuilderBorder> = { radiusLinked: false };
+      for (const [key] of corners) {
+        patch[key] = { ...asResponsive(border[key]), [device]: readCorner(key) };
+      }
+      onChange(patch);
+      return;
+    }
+    writeAll(readCorner("topLeftRadius"), true);
+  };
+
+  return (
+    <div style={{ marginBottom: 13, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 7 }}>
+        <span style={{ color: "#334155", fontSize: 12, fontWeight: 600 }}>Border Radius</span>
+        <button
+          type="button"
+          onClick={toggleLinked}
+          aria-pressed={linked}
+          title={linked ? "Unlink border radius corners" : "Link all border radius corners"}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 5,
+            border: `1px solid ${linked ? "#93c5fd" : "#cbd5e1"}`,
+            borderRadius: 6,
+            background: linked ? "#eff6ff" : "#fff",
+            color: linked ? "#1d4ed8" : "#475569",
+            padding: "5px 8px",
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {linked ? <Link2 size={13} /> : <Unlink size={13} />}
+          {linked ? "Linked" : "Unlinked"}
+        </button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0 10px" }}>
+        {corners.map(([key, label]) => (
+          <UnitControl
+            key={key}
+            label={label}
+            value={readCorner(key)}
+            onChange={(value) => updateCorner(key, value)}
+            allowAuto={false}
+          />
+        ))}
+      </div>
+      <p style={{ margin: "-3px 0 0", color: "#64748b", fontSize: 10, lineHeight: 1.4 }}>
+        {linked ? "All four corners change together. Unlink to set each corner separately." : "Each corner has its own radius. Link to apply one radius to all corners."}
+      </p>
+    </div>
+  );
+}
+
 
 function RangeUnitControl({
   label,
@@ -3126,14 +3283,20 @@ function PreviewNode({
     const imageAlignment = String(props.imageAlignment || "center");
     const contentAlignment = String(props.contentAlignment || "center");
     const imageSrc = safeMediaUrl(String(props.image || ""));
+    const imageBoxImageStyle = resolvedStyles.imageBoxImage || {};
+    const imageBoxImageBorder = hovered
+      ? { ...(imageBoxImageStyle.border || {}), ...(imageBoxImageStyle.hoverBorder || {}) }
+      : imageBoxImageStyle.border || {};
     const image = imageSrc ? (
       <img
+        data-builder-image-box-image="true"
         src={imageSrc}
         alt={String(props.alt || "")}
         title={String(props.title || "")}
         style={{
           maxWidth: "100%",
           objectFit: String(props.objectFit || "cover") as CSSProperties["objectFit"],
+          ...builderBorderToCss(imageBoxImageBorder, device),
         }}
       />
     ) : (
@@ -4824,6 +4987,7 @@ function NavigatorNode({
     data: {
       kind: "node",
       nodeId: node.id,
+      nodeType: node.type,
     },
   });
 
@@ -5960,10 +6124,18 @@ export default function UniversalBuilder({ target }: Props) {
 
       if (!targetNode) return;
 
-      if (LAYOUT_TYPES.has(targetNode.type)) {
+      const movingParentId = findParent(layout.root, activeId) ?? null;
+      const targetParentId = findParent(layout.root, targetId) ?? null;
+      if (
+        LAYOUT_TYPES.has(movingNode.type) &&
+        movingParentId === targetParentId
+      ) {
+        parentId = movingParentId;
+        overId = targetId;
+      } else if (LAYOUT_TYPES.has(targetNode.type)) {
         parentId = targetNode.id;
       } else {
-        parentId = findParent(layout.root, targetId) ?? null;
+        parentId = targetParentId;
         overId = targetId;
       }
     } else {
@@ -6692,29 +6864,53 @@ export default function UniversalBuilder({ target }: Props) {
     );
   };
 
-  const updateBorder = (
-    key: keyof BuilderBorder,
-    value: unknown,
-    hover = false,
-  ) => {
+  const updateBorderPatch = (patch: Partial<BuilderBorder>, hover = false) => {
     if (!selectedId) return;
-
     commitRoot(
       updateTree(layout.root, selectedId, (node) => {
         const styleKey = hover ? "borderHover" : "border";
         const current = resolveBuilderStyles(node.styles, device)[styleKey] || {};
-        const nextBorder = { ...current, [key]: value };
         return {
           ...node,
           styles: setBuilderStyleForDevice(
             node.styles,
             styleKey,
-            nextBorder,
+            { ...current, ...patch },
             device,
           ),
         };
       }),
     );
+  };
+
+  const updateBorder = (key: keyof BuilderBorder, value: unknown, hover = false) => {
+    updateBorderPatch({ [key]: value } as Partial<BuilderBorder>, hover);
+  };
+
+  const updateImageBoxImageBorderPatch = (patch: Partial<BuilderBorder>) => {
+    if (!selectedId) return;
+    const hover = styleGroupStates.imageBoxImageBorder === "hover";
+    commitRoot(
+      updateTree(layout.root, selectedId, (node) => {
+        const resolvedStyles = resolveBuilderStyles(node.styles, device);
+        const currentImageStyle = resolvedStyles.imageBoxImage || {};
+        const borderKey = hover ? "hoverBorder" : "border";
+        const currentBorder = currentImageStyle[borderKey] || {};
+        return {
+          ...node,
+          styles: setBuilderStyleForDevice(
+            node.styles,
+            "imageBoxImage",
+            { ...currentImageStyle, [borderKey]: { ...currentBorder, ...patch } },
+            device,
+          ),
+        };
+      }),
+    );
+  };
+
+  const updateImageBoxImageBorder = (key: keyof BuilderBorder, value: unknown) => {
+    updateImageBoxImageBorderPatch({ [key]: value } as Partial<BuilderBorder>);
   };
 
   const updateAdvanced = (key: string, value: unknown) => {
@@ -7301,7 +7497,7 @@ export default function UniversalBuilder({ target }: Props) {
 
   const isImageNode =
     selectedNode &&
-    ["image", "site-logo", "featured-image", "image-box"].includes(
+    ["image", "site-logo", "featured-image"].includes(
       selectedNode.type,
     );
 
@@ -9590,6 +9786,10 @@ export default function UniversalBuilder({ target }: Props) {
     const selectedDisplay =
       getResponsiveValue(node.styles.display, device) ||
       (node.type === "grid" ? "grid" : "flex");
+    const selectedDirection = String(
+      getResponsiveValue(node.styles.direction, device) ||
+        (node.type === "row" ? "row" : "column"),
+    );
     const readTrackCount = (value: unknown, fallback: number) => {
       const text = String(value || "").trim();
       const repeat = text.match(/^repeat\(\s*(\d+)/i);
@@ -9607,10 +9807,6 @@ export default function UniversalBuilder({ target }: Props) {
     );
     const gridColumns = currentGridColumns;
     const gridRows = currentGridRows;
-    const selectedDirection = String(
-      getResponsiveValue(node.styles.direction, device) ||
-        (node.type === "row" ? "row" : "column"),
-    );
     const directLayoutChildren = (node.children || []).filter((child) =>
       LAYOUT_TYPES.has(child.type),
     );
@@ -9633,6 +9829,27 @@ export default function UniversalBuilder({ target }: Props) {
       selectedParentDisplay === "flex" &&
       selectedParentDirection.startsWith("row");
     const isGridChild = Boolean(selectedParent) && selectedParentDisplay === "grid";
+    const contentWidthMode = String(deviceProps.contentWidth || "boxed");
+    const usesContentWidth = (node.type === "section" || node.type === "container") && contentWidthMode !== "full";
+    const legacyGap = getResponsiveValue(node.styles.gap, device);
+    const rowGapValue = getResponsiveValue(node.styles.rowGap, device) ?? legacyGap ?? "0px";
+    const columnGapValue = getResponsiveValue(node.styles.columnGap, device) ?? legacyGap ?? "0px";
+    const widthValue = usesContentWidth
+      ? String(deviceProps.containerWidth || settings.containerWidth || "1200px")
+      : String(
+          getResponsiveValue(node.styles.width, device) ||
+            (isFlexRowChild && Number(getResponsiveValue(node.styles.flexGrow, device) || 0) > 0 ? "auto" : ""),
+        );
+    const widthLabel = usesContentWidth
+      ? "Content Width"
+      : isFlexRowChild || isGridChild
+        ? "Column Width"
+        : "Width";
+
+    const updateLayoutWidth = (value: string) => {
+      if (usesContentWidth) updateResponsiveProp("containerWidth", value);
+      else updateResponsiveStyle("width", value);
+    };
 
     return (
       <>
@@ -9642,33 +9859,9 @@ export default function UniversalBuilder({ target }: Props) {
             value={node.label}
             onChange={updateLabel}
           />
-          <SelectControl
-            label="HTML Tag"
-            value={String(node.advanced?.htmlTag || (node.type === "section" ? "section" : "div"))}
-            options={["section", "div", "header", "footer", "nav", "main", "article", "aside"].map((value) => ({
-              label: value,
-              value,
-            }))}
-            onChange={(value) => updateAdvanced("htmlTag", value)}
-          />
         </ControlGroup>
-        {/* BUILDER_LIST_LAYOUT_V6_2: layout background color is responsive and stored with the node background. */}
-        <ControlGroup title="Background" defaultOpen>
-          <ColorControl
-            label="Background Color"
-            value={String(getResponsiveScalar(node.styles.background?.color, device) || "transparent")}
-            onChange={(value) => {
-              const rawColor = node.styles.background?.color;
-              const colorByDevice = typeof rawColor === "string" ? { desktop: rawColor } : rawColor || {};
-              updateBackground("color", { ...colorByDevice, [device]: value });
-            }}
-          />
-          <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
-            Gradient, image and hover backgrounds are available in the Style tab.
-          </p>
-        </ControlGroup>
-        <ControlGroup title="Container Layout" defaultOpen>
 
+        <ControlGroup title="Container Layout" defaultOpen>
           <SegmentedControl
             label="Display"
             value={String(selectedDisplay)}
@@ -9680,376 +9873,218 @@ export default function UniversalBuilder({ target }: Props) {
             onChange={(value) => updateResponsiveStyle("display", value)}
           />
 
-          <SegmentedControl
-            label="Direction"
-            value={String(
-              getResponsiveValue(node.styles.direction, device) ||
-                (node.type === "row" ? "row" : "column"),
-            )}
-            options={[
-              { label: "", value: "row", title: "Row", icon: "ArrowRight" },
-              { label: "", value: "column", title: "Column", icon: "ArrowDown" },
-              { label: "", value: "row-reverse", title: "Row Reverse", icon: "ArrowLeft" },
-              { label: "", value: "column-reverse", title: "Column Reverse", icon: "ArrowUp" },
-            ]}
-            onChange={(value) => updateResponsiveStyle("direction", value)}
-          />
-
-          <SegmentedControl
-            label="Justify Content"
-            value={String(
-              getResponsiveValue(node.styles.justifyContent, device) ||
-                "flex-start",
-            )}
-            options={[
-              { label: "", value: "flex-start", title: "Start", icon: "AlignHorizontalJustifyStart" },
-              { label: "", value: "center", title: "Center", icon: "AlignHorizontalJustifyCenter" },
-              { label: "", value: "flex-end", title: "End", icon: "AlignHorizontalJustifyEnd" },
-              { label: "", value: "space-between", title: "Space Between", icon: "AlignHorizontalSpaceBetween" },
-              { label: "", value: "space-around", title: "Space Around", icon: "AlignHorizontalSpaceAround" },
-              { label: "", value: "space-evenly", title: "Space Evenly", icon: "AlignHorizontalDistributeCenter" },
-            ]}
-            onChange={(value) => updateResponsiveStyle("justifyContent", value)}
-          />
-
-          <SegmentedControl
-            label="Align Items"
-            value={String(
-              getResponsiveValue(node.styles.alignItems, device) || "stretch",
-            )}
-            options={[
-              { label: "", value: "flex-start", title: "Start", icon: "AlignVerticalJustifyStart" },
-              { label: "", value: "center", title: "Center", icon: "AlignVerticalJustifyCenter" },
-              { label: "", value: "flex-end", title: "End", icon: "AlignVerticalJustifyEnd" },
-              { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
-              { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
-            ]}
-            onChange={(value) => updateResponsiveStyle("alignItems", value)}
-          />
-
-          <SegmentedControl
-            label="Align Content"
-            value={String(
-              getResponsiveValue(node.styles.alignContent, device) || "stretch",
-            )}
-            options={[
-              { label: "", value: "flex-start", title: "Start", icon: "AlignVerticalJustifyStart" },
-              { label: "", value: "center", title: "Center", icon: "AlignVerticalJustifyCenter" },
-              { label: "", value: "flex-end", title: "End", icon: "AlignVerticalJustifyEnd" },
-              { label: "", value: "space-between", title: "Space Between", icon: "AlignVerticalSpaceBetween" },
-              { label: "", value: "space-around", title: "Space Around", icon: "AlignVerticalSpaceAround" },
-              { label: "", value: "space-evenly", title: "Space Evenly", icon: "AlignVerticalDistributeCenter" },
-              { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
-            ]}
-            onChange={(value) => updateResponsiveStyle("alignContent", value)}
-          />
-
-          <SegmentedControl
-            label="Wrap"
-            value={String(
-              getResponsiveValue(node.styles.flexWrap, device) || "nowrap",
-            )}
-            options={[
-              { label: "", value: "nowrap", title: "No Wrap", icon: "ArrowRight" },
-              { label: "", value: "wrap", title: "Wrap", icon: "WrapText" },
-              { label: "", value: "wrap-reverse", title: "Wrap Reverse", icon: "ArrowDownUp" },
-            ]}
-            onChange={(value) => updateResponsiveStyle("flexWrap", value)}
-          />
-
-          {selectedDisplay === "grid" ? (
-            <div className={styles.gridDimensionControls}>
-              <label>
-                <span>Grid Rows</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={gridRows}
-                  onChange={(event) => updateGridDimensions("rows", Number(event.target.value))}
+          {selectedDisplay === "flex" ? (
+            <>
+              <SegmentedControl
+                label="Direction"
+                value={selectedDirection}
+                options={[
+                  { label: "", value: "row", title: "Row", icon: "ArrowRight" },
+                  { label: "", value: "column", title: "Column", icon: "ArrowDown" },
+                  { label: "", value: "row-reverse", title: "Row Reverse", icon: "ArrowLeft" },
+                  { label: "", value: "column-reverse", title: "Column Reverse", icon: "ArrowUp" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("direction", value)}
+              />
+              <SegmentedControl
+                label="Justify Content"
+                value={String(getResponsiveValue(node.styles.justifyContent, device) || "flex-start")}
+                options={[
+                  { label: "", value: "flex-start", title: "Start", icon: "AlignHorizontalJustifyStart" },
+                  { label: "", value: "center", title: "Center", icon: "AlignHorizontalJustifyCenter" },
+                  { label: "", value: "flex-end", title: "End", icon: "AlignHorizontalJustifyEnd" },
+                  { label: "", value: "space-between", title: "Space Between", icon: "AlignHorizontalSpaceBetween" },
+                  { label: "", value: "space-around", title: "Space Around", icon: "AlignHorizontalSpaceAround" },
+                  { label: "", value: "space-evenly", title: "Space Evenly", icon: "AlignHorizontalDistributeCenter" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("justifyContent", value)}
+              />
+              <SegmentedControl
+                label="Align Items"
+                value={String(getResponsiveValue(node.styles.alignItems, device) || "stretch")}
+                options={[
+                  { label: "", value: "flex-start", title: "Start", icon: "AlignVerticalJustifyStart" },
+                  { label: "", value: "center", title: "Center", icon: "AlignVerticalJustifyCenter" },
+                  { label: "", value: "flex-end", title: "End", icon: "AlignVerticalJustifyEnd" },
+                  { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
+                  { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("alignItems", value)}
+              />
+              <SegmentedControl
+                label="Wrap"
+                value={String(getResponsiveValue(node.styles.flexWrap, device) || "nowrap")}
+                options={[
+                  { label: "", value: "nowrap", title: "No Wrap", icon: "ArrowRight" },
+                  { label: "", value: "wrap", title: "Wrap", icon: "WrapText" },
+                  { label: "", value: "wrap-reverse", title: "Wrap Reverse", icon: "ArrowDownUp" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("flexWrap", value)}
+              />
+              {String(getResponsiveValue(node.styles.flexWrap, device) || "nowrap") !== "nowrap" ? (
+                <SegmentedControl
+                  label="Align Content"
+                  value={String(getResponsiveValue(node.styles.alignContent, device) || "stretch")}
+                  options={[
+                    { label: "", value: "flex-start", title: "Start", icon: "AlignVerticalJustifyStart" },
+                    { label: "", value: "center", title: "Center", icon: "AlignVerticalJustifyCenter" },
+                    { label: "", value: "flex-end", title: "End", icon: "AlignVerticalJustifyEnd" },
+                    { label: "", value: "space-between", title: "Space Between", icon: "AlignVerticalSpaceBetween" },
+                    { label: "", value: "space-around", title: "Space Around", icon: "AlignVerticalSpaceAround" },
+                    { label: "", value: "space-evenly", title: "Space Evenly", icon: "AlignVerticalDistributeCenter" },
+                    { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
+                  ]}
+                  onChange={(value) => updateResponsiveStyle("alignContent", value)}
                 />
-              </label>
-              <label>
-                <span>Grid Columns</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={gridColumns}
-                  onChange={(event) => updateGridDimensions("columns", Number(event.target.value))}
-                />
-              </label>
-            </div>
+              ) : null}
+            </>
           ) : null}
 
-          {selectedDisplay === "flex" &&
-          selectedDirection.startsWith("row") &&
-          directLayoutChildren.length > 1 ? (
-            <div className={styles.layoutDistributionTools}>
-              <button
-                type="button"
-                onClick={distributeSelectedChildrenEqually}
-              >
-                Equal widths
-              </button>
-              <p>
-                Equalize all direct containers, or select an individual container and set its Column Width to values such as 60% or 40%.
-              </p>
-            </div>
+          {(node.type === "section" || node.type === "container") ? (
+            <SelectControl
+              label="Content Width"
+              value={contentWidthMode}
+              options={[
+                { label: "Boxed", value: "boxed" },
+                { label: "Full Width", value: "full" },
+                { label: "Custom", value: "custom" },
+              ]}
+              onChange={(value) => updateResponsiveProp("contentWidth", value)}
+            />
           ) : null}
-        </ControlGroup>
-
-        <ControlGroup title="Size">
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              width: "100%",
-              minWidth: 0,
-            }}
-          >
-            <UnitControl
-              key={`${node.id}-width-${device}`}
-              label={isFlexRowChild || isGridChild ? "Column Width" : "Width"}
-              value={String(
-                getResponsiveValue(node.styles.width, device) ||
-                  (isFlexRowChild && Number(getResponsiveValue(node.styles.flexGrow, device) || 0) > 0 ? "auto" : ""),
-              )}
-              onChange={(value) => updateResponsiveStyle("width", value)}
-              placeholder={isFlexRowChild || isGridChild ? "10% / 25% / auto" : "100%"}
-
-              allowAuto={true}/>
-            <p className={styles.dimensionControlHint} data-dimension-hint="width">Choose px, %, rem, em, Auto or Custom CSS. A value entered here is saved for this Container and active device.</p>
-            {isFlexRowChild || isGridChild ? (
-              <p className={styles.flexColumnWidthHint}>
-                {isGridChild
-                  ? "This width controls the Grid column track. Cells in the same Grid column share that track width."
-                  : "This width is saved separately for this Container. Other custom widths stay unchanged and auto Containers share the remaining space."}
-              </p>
-            ) : null}
-
-            <UnitControl
-              key={`${node.id}-height-${device}`}
-              label="Height"
-              value={String(
-                getResponsiveValue(node.styles.height, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("height", value)}
-              placeholder="auto"
-
-              allowAuto={true}/>
-            <p className={styles.dimensionControlHint} data-dimension-hint="height">Choose px, %, rem, em, Auto or Custom CSS. Height is saved independently for Desktop, Tablet and Mobile.</p>
-
-            <UnitControl
-              label="Min Width"
-              value={String(
-                getResponsiveValue(node.styles.minWidth, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("minWidth", value)}
-            />
-
-            <UnitControl
-              label="Max Width"
-              value={String(
-                getResponsiveValue(node.styles.maxWidth, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("maxWidth", value)}
-            />
-
-            <UnitControl
-              label="Min Height"
-              value={String(
-                getResponsiveValue(node.styles.minHeight, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("minHeight", value)}
-            />
-
-            <UnitControl
-              label="Max Height"
-              value={String(
-                getResponsiveValue(node.styles.maxHeight, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("maxHeight", value)}
-            />
-          </div>
-        </ControlGroup>
-
-        <ControlGroup title="Items Gap">
-          <div className={styles.inspectorControlStack}>
-            <UnitControl
-              label="Row Gap"
-              value={String(
-                getResponsiveValue(node.styles.rowGap, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("rowGap", value)}
-              allowAuto={false}
-            />
-
-            <UnitControl
-              label="Column Gap"
-              value={String(
-                getResponsiveValue(node.styles.columnGap, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("columnGap", value)}
-              allowAuto={false}
-            />
-
-            <UnitControl
-              label="Gap"
-              value={String(getResponsiveValue(node.styles.gap, device) || "")}
-              onChange={(value) => updateResponsiveStyle("gap", value)}
-              allowAuto={false}
-            />
-          </div>
-        </ControlGroup>
-
-        <ControlGroup title="Flex Child">
-          <div className={styles.inspectorControlStack}>
-            <TextControl
-              label="Grow"
-              value={String(
-                getResponsiveValue(node.styles.flexGrow, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("flexGrow", value)}
-            />
-
-            <TextControl
-              label="Shrink"
-              value={String(
-                getResponsiveValue(node.styles.flexShrink, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("flexShrink", value)}
-            />
-
-            <UnitControl
-              label="Basis"
-              value={String(
-                getResponsiveValue(node.styles.flexBasis, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("flexBasis", value)}
-            />
-
-            <TextControl
-              label="Order"
-              value={String(
-                getResponsiveValue(node.styles.order, device) || "",
-              )}
-              onChange={(value) => updateResponsiveStyle("order", value)}
-            />
-
-            <SegmentedControl
-              label="Align Self"
-              value={String(getResponsiveValue(node.styles.alignSelf, device) || "auto")}
-              options={[
-                { label: "", value: "auto", title: "Auto", icon: "CircleDot" },
-                { label: "", value: "flex-start", title: "Start", icon: "AlignStartVertical" },
-                { label: "", value: "center", title: "Center", icon: "AlignCenterVertical" },
-                { label: "", value: "flex-end", title: "End", icon: "AlignEndVertical" },
-                { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
-                { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
-              ]}
-              onChange={(value) => updateResponsiveStyle("alignSelf", value)}
-            />
-            <SelectControl
-              label="Size"
-              value={
-                Number(getResponsiveValue(node.styles.flexGrow, device)) > 0
-                  ? "grow"
-                  : Number(getResponsiveValue(node.styles.flexShrink, device)) > 0
-                    ? "shrink"
-                    : "default"
-              }
-              options={[
-                { label: "Default", value: "default" },
-                { label: "Grow", value: "grow" },
-                { label: "Shrink", value: "shrink" },
-                { label: "Grow and Shrink", value: "both" },
-              ]}
-              onChange={(value) => {
-                updateResponsiveStyles([
-                  ["flexGrow", value === "grow" || value === "both" ? "1" : "0"],
-                  ["flexShrink", value === "shrink" || value === "both" ? "1" : "0"],
-                ]);
-              }}
-            />
-          </div>
-        </ControlGroup>
-
-        {node.type === "grid" && (
-          <ControlGroup title="Grid Settings">
-            <TextControl
-              label="Grid Columns"
-              value={String(
-                getResponsiveValue(node.styles.gridTemplateColumns, device) ||
-                  "repeat(3, 1fr)",
-              )}
-              onChange={(value) =>
-                updateResponsiveStyle("gridTemplateColumns", value)
-              }
-            />
-
-            <TextControl
-              label="Grid Rows"
-              value={String(
-                getResponsiveValue(node.styles.gridTemplateRows, device) ||
-                  "auto",
-              )}
-              onChange={(value) =>
-                updateResponsiveStyle("gridTemplateRows", value)
-              }
-            />
-
-            <SelectControl
-              label="Grid Auto Flow"
-              value={String(
-                getResponsiveValue(node.styles.gridAutoFlow, device) || "row",
-              )}
-              options={["row", "column", "row dense", "column dense"].map(
-                (value) => ({
-                  label: value,
-                  value,
-                }),
-              )}
-              onChange={(value) => updateResponsiveStyle("gridAutoFlow", value)}
-            />
-          </ControlGroup>
-        )}
-
-        <ControlGroup title="Content Width">
-          <SelectControl
-            label="Width Mode"
-            value={String(deviceProps.contentWidth || "boxed")}
-            options={[
-              { label: "Boxed", value: "boxed" },
-              { label: "Full Width", value: "full" },
-              { label: "Custom", value: "custom" },
-            ]}
-            onChange={(value) => updateResponsiveProp("contentWidth", value)}
-          />
 
           <UnitControl
-            label="Container Width"
-            value={String(
-              deviceProps.containerWidth || settings.containerWidth || "1200px",
-            )}
-            onChange={(value) => updateResponsiveProp("containerWidth", value)}
+            key={`${node.id}-layout-width-${device}`}
+            label={widthLabel}
+            value={widthValue}
+            onChange={updateLayoutWidth}
+            placeholder={usesContentWidth ? "1200px" : isFlexRowChild || isGridChild ? "10% / 25% / auto" : "100%"}
+            allowAuto={true}
+          />
+          <UnitControl
+            key={`${node.id}-layout-height-${device}`}
+            label="Height"
+            value={String(getResponsiveValue(node.styles.height, device) || "")}
+            onChange={(value) => updateResponsiveStyle("height", value)}
+            placeholder="auto"
+            allowAuto={true}
           />
 
-          <SelectControl
-            label="Overflow"
-            value={String(node.styles.overflow || "visible")}
-            options={["visible", "hidden", "auto", "scroll"].map((value) => ({
-              label: value,
-              value,
-            }))}
-            onChange={(value) => updateSimpleStyle("overflow", value)}
-          />
+          <div style={{ margin: "8px 0 10px", padding: "10px 0 0", borderTop: "1px solid #e2e8f0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 9, color: "#334155", fontSize: 12, fontWeight: 700 }}>
+              <LayoutGrid size={14} aria-hidden="true" />
+              <span>Items Gap</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+              <UnitControl
+                label="Row"
+                value={String(rowGapValue)}
+                onChange={(value) => updateResponsiveStyle("rowGap", value)}
+                allowAuto={false}
+              />
+              <UnitControl
+                label="Column"
+                value={String(columnGapValue)}
+                onChange={(value) => updateResponsiveStyle("columnGap", value)}
+                allowAuto={false}
+              />
+            </div>
+          </div>
+
+          {selectedDisplay === "grid" ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 7, margin: "8px 0", color: "#334155", fontSize: 12, fontWeight: 700 }}>
+                <LayoutGrid size={14} aria-hidden="true" />
+                <span>Grid Settings</span>
+              </div>
+              <div className={styles.gridDimensionControls}>
+                <label>
+                  <span>Grid Rows</span>
+                  <input type="number" min={1} max={12} value={gridRows} onChange={(event) => updateGridDimensions("rows", Number(event.target.value))} />
+                </label>
+                <label>
+                  <span>Grid Columns</span>
+                  <input type="number" min={1} max={12} value={gridColumns} onChange={(event) => updateGridDimensions("columns", Number(event.target.value))} />
+                </label>
+              </div>
+              <SelectControl
+                label="Grid Auto Flow"
+                value={String(getResponsiveValue(node.styles.gridAutoFlow, device) || "row")}
+                options={["row", "column", "row dense", "column dense"].map((value) => ({ label: value, value }))}
+                onChange={(value) => updateResponsiveStyle("gridAutoFlow", value)}
+              />
+            </>
+          ) : null}
+
+          {selectedDisplay === "flex" && selectedDirection.startsWith("row") && directLayoutChildren.length > 1 ? (
+            <div className={styles.layoutDistributionTools}>
+              <button type="button" onClick={distributeSelectedChildrenEqually}>Equal widths</button>
+              <p>Equalize all direct containers, or select an individual child and set its Column Width.</p>
+            </div>
+          ) : null}
+
+          <div style={{ margin: "12px 0 0", paddingTop: 10, borderTop: "1px solid #e2e8f0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 9, color: "#334155", fontSize: 12, fontWeight: 700 }}>
+              <Settings2 size={14} aria-hidden="true" />
+              <span>Additional Options</span>
+            </div>
+            <SelectControl
+              label="Overflow"
+              value={String(node.styles.overflow || "visible")}
+              options={["visible", "hidden", "auto", "scroll"].map((value) => ({ label: value, value }))}
+              onChange={(value) => updateSimpleStyle("overflow", value)}
+            />
+            <SelectControl
+              label="HTML Tag"
+              value={String(node.advanced?.htmlTag || (node.type === "section" ? "section" : "div"))}
+              options={["section", "div", "header", "footer", "nav", "main", "article", "aside"].map((value) => ({ label: value, value }))}
+              onChange={(value) => updateAdvanced("htmlTag", value)}
+            />
+          </div>
         </ControlGroup>
+
+        {! ["section", "inner-section", "container", "column"].includes(node.type) ? (
+          <ControlGroup title="Flex Child">
+            <div className={styles.inspectorControlStack}>
+              <TextControl label="Grow" value={String(getResponsiveValue(node.styles.flexGrow, device) || "")} onChange={(value) => updateResponsiveStyle("flexGrow", value)} />
+              <TextControl label="Shrink" value={String(getResponsiveValue(node.styles.flexShrink, device) || "")} onChange={(value) => updateResponsiveStyle("flexShrink", value)} />
+              <UnitControl label="Basis" value={String(getResponsiveValue(node.styles.flexBasis, device) || "")} onChange={(value) => updateResponsiveStyle("flexBasis", value)} />
+              <TextControl label="Order" value={String(getResponsiveValue(node.styles.order, device) || "")} onChange={(value) => updateResponsiveStyle("order", value)} />
+              <SegmentedControl
+                label="Align Self"
+                value={String(getResponsiveValue(node.styles.alignSelf, device) || "auto")}
+                options={[
+                  { label: "", value: "auto", title: "Auto", icon: "CircleDot" },
+                  { label: "", value: "flex-start", title: "Start", icon: "AlignStartVertical" },
+                  { label: "", value: "center", title: "Center", icon: "AlignCenterVertical" },
+                  { label: "", value: "flex-end", title: "End", icon: "AlignEndVertical" },
+                  { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
+                  { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("alignSelf", value)}
+              />
+              <SelectControl
+                label="Size"
+                value={Number(getResponsiveValue(node.styles.flexGrow, device)) > 0
+                  ? Number(getResponsiveValue(node.styles.flexShrink, device)) > 0 ? "both" : "grow"
+                  : Number(getResponsiveValue(node.styles.flexShrink, device)) > 0 ? "shrink" : "default"}
+                options={[
+                  { label: "Default", value: "default" },
+                  { label: "Grow", value: "grow" },
+                  { label: "Shrink", value: "shrink" },
+                  { label: "Grow and Shrink", value: "both" },
+                ]}
+                onChange={(value) => updateResponsiveStyles([
+                  ["flexGrow", value === "grow" || value === "both" ? "1" : "0"],
+                  ["flexShrink", value === "shrink" || value === "both" ? "1" : "0"],
+                ])}
+              />
+            </div>
+          </ControlGroup>
+        ) : null}
       </>
     );
   };
-
   const getStyleGroupState = (group: string) =>
     styleGroupStates[group] || "normal";
 
@@ -10111,6 +10146,11 @@ export default function UniversalBuilder({ target }: Props) {
       node.type === "image-box"
         ? resolvedNodeStyles[imageBoxTextStyleKey] || {}
         : undefined;
+    const imageBoxImageBorderState = getStyleGroupState("imageBoxImageBorder");
+    const imageBoxImageStyle = resolvedNodeStyles.imageBoxImage || {};
+    const imageBoxImageBorder = imageBoxImageBorderState === "normal"
+      ? imageBoxImageStyle.border || {}
+      : { ...(imageBoxImageStyle.border || {}), ...(imageBoxImageStyle.hoverBorder || {}) };
     const textColorState = getStyleGroupState("textColor");
     const backgroundState = getStyleGroupState("background");
     const typographyState = getStyleGroupState("typography");
@@ -10314,11 +10354,6 @@ export default function UniversalBuilder({ target }: Props) {
               onChange={(value) => updateResponsiveStyle("width", value)}
             />
             <UnitControl
-              label="Max Width"
-              value={String(getResponsiveValue(node.styles.maxWidth, device) || "")}
-              onChange={(value) => updateResponsiveStyle("maxWidth", value)}
-            />
-            <UnitControl
               label="Height"
               value={String(getResponsiveValue(node.styles.height, device) || "")}
               onChange={(value) => updateResponsiveStyle("height", value)}
@@ -10358,6 +10393,32 @@ export default function UniversalBuilder({ target }: Props) {
                 style={{ width: "100%" }}
               />
             </Field>
+          </ControlGroup>
+          <ControlGroup title="Border" defaultOpen>
+            {renderStyleStateControl("border")}
+            <SelectControl
+              label="Border Type"
+              value={String(border.style || "none")}
+              options={["none", "solid", "dashed", "dotted", "double"].map((value) => ({ label: value, value }))}
+              onChange={(value) => updateBorder("style", value as BuilderBorder["style"], borderState === "hover")}
+            />
+            <BorderWidthControls
+              border={border}
+              onChange={(patch) => updateBorderPatch(patch, borderState === "hover")}
+            />
+            <ColorControl
+              label="Border Color"
+              value={String(getResponsiveScalar(border.color, device) || "#dbe3ed")}
+              onChange={(value) => {
+                const currentColor = typeof border.color === "string" ? { desktop: border.color } : border.color || {};
+                updateBorder("color", { ...currentColor, [device]: value }, borderState === "hover");
+              }}
+            />
+            <BorderRadiusControls
+              border={border}
+              device={device}
+              onChange={(patch) => updateBorderPatch(patch, borderState === "hover")}
+            />
           </ControlGroup>
           <ControlGroup title="CSS Filters" defaultOpen={false}>
             {renderStyleStateControl("filters")}
@@ -10644,6 +10705,7 @@ export default function UniversalBuilder({ target }: Props) {
             <UnitControl label="Box Radius" value={String(deviceProps.boxRadius || "8px")} onChange={(value) => updateResponsiveProp("boxRadius", value)} allowAuto={false} />
           </ControlGroup>
         ) : null}
+{!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup title="Opacity">
           {renderStyleStateControl("opacity")}
           <Field label="Opacity">
@@ -10660,6 +10722,8 @@ export default function UniversalBuilder({ target }: Props) {
             />
           </Field>
         </ControlGroup>
+) : null}
+{!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup title="CSS Filters">
           {renderStyleStateControl("filters")}
           {(
@@ -10683,6 +10747,37 @@ export default function UniversalBuilder({ target }: Props) {
             />
           ))}
         </ControlGroup>
+) : null}
+        {node.type === "image-box" ? (
+          <ControlGroup title="Image" defaultOpen>
+            {renderStyleStateControl("imageBoxImageBorder")}
+            <SelectControl
+              label="Border Type"
+              value={String(imageBoxImageBorder.style || "none")}
+              options={["none", "solid", "dashed", "dotted", "double"].map((value) => ({ label: value, value }))}
+              onChange={(value) => updateImageBoxImageBorder("style", value as BuilderBorder["style"])}
+            />
+            <BorderWidthControls
+              border={imageBoxImageBorder}
+              onChange={updateImageBoxImageBorderPatch}
+            />
+            <ColorControl
+              label="Border Color"
+              value={String(getResponsiveScalar(imageBoxImageBorder.color, device) || "#dbe3ed")}
+              onChange={(value) => {
+                const currentColor = typeof imageBoxImageBorder.color === "string"
+                  ? { desktop: imageBoxImageBorder.color }
+                  : imageBoxImageBorder.color || {};
+                updateImageBoxImageBorder("color", { ...currentColor, [device]: value });
+              }}
+            />
+            <BorderRadiusControls
+              border={imageBoxImageBorder}
+              device={device}
+              onChange={updateImageBoxImageBorderPatch}
+            />
+          </ControlGroup>
+        ) : null}
         {node.type === "image-box" ? (
           <ControlGroup title="Image Box Text" defaultOpen>
             <SelectControl
@@ -10703,7 +10798,7 @@ export default function UniversalBuilder({ target }: Props) {
               onChange={updateImageBoxTextColor}
             />
           </ControlGroup>
-        ) : !["menu", "tabs", "post-tabs"].includes(node.type) ? (
+        ) : !LAYOUT_TYPES.has(node.type) && !["menu", "tabs", "post-tabs"].includes(node.type) ? (
           <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
             {renderStyleStateControl("textColor")}
             <ColorControl
@@ -10723,7 +10818,7 @@ export default function UniversalBuilder({ target }: Props) {
           </ControlGroup>
         ) : null}
 
-        <ControlGroup title="Background">
+        <ControlGroup title="Background" defaultOpen={LAYOUT_TYPES.has(node.type)}>
           {renderStyleStateControl("background")}
           <SelectControl
             label="Background Type"
@@ -10851,53 +10946,6 @@ export default function UniversalBuilder({ target }: Props) {
                   <X size={15} /> Remove Background Image
                 </button>
               ) : null}
-              <ColorControl
-                label="Overlay Color"
-                value={String(background.overlayColor || "#000000")}
-                onChange={(value) => updateCurrentBackground("overlayColor", value)}
-              />
-              <TextControl
-                label="Overlay Opacity (0-1)"
-                type="number"
-                value={String(background.overlayOpacity ?? 0)}
-                onChange={(value) => updateCurrentBackground(
-                  "overlayOpacity",
-                  Math.max(0, Math.min(1, Number(value) || 0)),
-                )}
-              />
-
-              <Field label="Overlay Image">
-                {background.overlayImage ? (
-                  <img
-                    src={safeMediaUrl(background.overlayImage)}
-                    alt=""
-                    style={{ display: "block", width: "100%", maxHeight: 100, objectFit: "contain", marginBottom: 8 }}
-                  />
-                ) : null}
-                <button
-                  type="button"
-                  style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 6 }}
-                  onClick={() => void openMediaLibrary(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}
-                >
-                  <ImageIcon size={15} /> Choose Overlay Image
-                </button>
-                <button
-                  type="button"
-                  style={{ ...BUTTON_STYLE, width: "100%" }}
-                  onClick={() => openImageUpload(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}
-                >
-                  <Upload size={15} /> Upload Overlay Image
-                </button>
-                {background.overlayImage ? (
-                  <button
-                    type="button"
-                    style={{ ...BUTTON_STYLE, width: "100%", marginTop: 6, color: "#b42318" }}
-                    onClick={() => clearBackgroundMedia(isHoverStyle, "overlayImage", "overlayImageId")}
-                  >
-                    <X size={15} /> Remove Overlay Image
-                  </button>
-                ) : null}
-              </Field>
               <SelectControl
                 label="Image Resolution"
                 value={String(background.resolution || "full")}
@@ -11115,6 +11163,46 @@ export default function UniversalBuilder({ target }: Props) {
           ) : null}
         </ControlGroup>
 
+        <ControlGroup title="Background Overlay" defaultOpen={LAYOUT_TYPES.has(node.type)}>
+          <ColorControl
+            label="Overlay Color"
+            value={String(background.overlayColor || "#000000")}
+            onChange={(value) => updateCurrentBackground("overlayColor", value)}
+          />
+          <TextControl
+            label="Opacity (0-1)"
+            type="number"
+            value={String(background.overlayOpacity ?? 0)}
+            onChange={(value) => updateCurrentBackground("overlayOpacity", Math.max(0, Math.min(1, Number(value) || 0)))}
+          />
+          <Field label="Overlay Image">
+            {background.overlayImage ? (
+              <img src={safeMediaUrl(background.overlayImage)} alt="" style={{ display: "block", width: "100%", maxHeight: 100, objectFit: "contain", marginBottom: 8 }} />
+            ) : null}
+            <button type="button" style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 6 }} onClick={() => void openMediaLibrary(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}>
+              <ImageIcon size={15} /> Choose Overlay Image
+            </button>
+            <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={() => openImageUpload(isHoverStyle ? "hoverBackgroundOverlay" : "backgroundOverlay")}>
+              <Upload size={15} /> Upload Overlay Image
+            </button>
+            {background.overlayImage ? (
+              <button type="button" style={{ ...BUTTON_STYLE, width: "100%", marginTop: 6, color: "#b42318" }} onClick={() => clearBackgroundMedia(isHoverStyle, "overlayImage", "overlayImageId")}>
+                <X size={15} /> Remove Overlay Image
+              </button>
+            ) : null}
+          </Field>
+          <SelectControl
+            label="Blend Mode"
+            value={String(background.blendMode || "normal")}
+            options={["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"].map((value) => ({ label: value, value }))}
+            onChange={(value) => updateCurrentBackground("blendMode", value)}
+          />
+          <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: 10, lineHeight: 1.45 }}>
+            Overlay settings use the same Normal / Hover state as Background above.
+          </p>
+        </ControlGroup>
+
+{!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup
           title={
             node.type === "image-box"
@@ -11310,6 +11398,7 @@ export default function UniversalBuilder({ target }: Props) {
             }
           />
         </ControlGroup>
+        ) : null}
 
         {node.type === "text" ? (
           <ControlGroup title="Text Editor">
@@ -11545,7 +11634,7 @@ export default function UniversalBuilder({ target }: Props) {
           </ControlGroup>
         ) : null}
 
-        <ControlGroup title="Border & Shadow">
+        <ControlGroup title={LAYOUT_TYPES.has(node.type) ? "Border" : "Border & Shadow"} defaultOpen={LAYOUT_TYPES.has(node.type)}>
           {renderStyleStateControl("border")}
           <SelectControl
             label="Border Type"
@@ -11565,13 +11654,9 @@ export default function UniversalBuilder({ target }: Props) {
             }
           />
 
-          <UnitControl
-            label="Border Width"
-            value={String(border.width || "1px")}
-            onChange={(value) =>
-              updateBorder("width", value, borderState === "hover")
-            }
-            allowAuto={false}
+          <BorderWidthControls
+            border={border}
+            onChange={(patch) => updateBorderPatch(patch, borderState === "hover")}
           />
 
           <ColorControl
@@ -11587,16 +11672,10 @@ export default function UniversalBuilder({ target }: Props) {
             }}
           />
 
-          <UnitControl
-            label="Border Radius"
-            value={String(
-              getResponsiveValue(border.radius, device) || "",
-            )}
-            onChange={(value) => {
-              const nextRadius = { ...(border.radius || {}), [device]: value };
-              updateBorder("radius", nextRadius, borderState === "hover");
-            }}
-            allowAuto={false}
+          <BorderRadiusControls
+            border={border}
+            device={device}
+            onChange={(patch) => updateBorderPatch(patch, borderState === "hover")}
           />
 
           {renderStyleStateControl("shadow")}
@@ -12253,7 +12332,28 @@ export default function UniversalBuilder({ target }: Props) {
         const smallest = (items: typeof collisions) =>
           items.slice().sort((a, b) => areaFor(a) - areaFor(b))[0];
 
-        // 1) Over a widget: insert/reorder relative to that exact widget.
+        // 1) A layout node dropped over a node with the same parent is a
+        // sibling reorder. Resolve this before nested DropAreas so a Section
+        // cannot accidentally be inserted inside the Section below it.
+        const activeNode = findNode(layout.root, activeNodeId);
+        const activeParentId = findParent(layout.root, activeNodeId) ?? null;
+        const siblingLayoutHits = activeNode && layoutTypes.has(activeNode.type)
+          ? collisions.filter((collision) => {
+              const data = dataFor(collision);
+              if (data?.kind !== "node") return false;
+              const targetId = String(data.nodeId ?? "");
+              if (!targetId || targetId === activeNodeId) return false;
+              const targetNode = findNode(layout.root, targetId);
+              return Boolean(
+                targetNode &&
+                layoutTypes.has(targetNode.type) &&
+                (findParent(layout.root, targetId) ?? null) === activeParentId,
+              );
+            })
+          : [];
+        if (siblingLayoutHits.length) return [smallest(siblingLayoutHits)];
+
+        // 2) Over a widget: insert/reorder relative to that exact widget.
         const widgetHits = collisions.filter((collision) => {
           const data = dataFor(collision);
           return data?.kind === "node" &&
@@ -12263,13 +12363,13 @@ export default function UniversalBuilder({ target }: Props) {
         });
         if (widgetHits.length) return [smallest(widgetHits)];
 
-        // 2) In empty layout space: use the smallest (deepest) nested DropArea.
+        // 3) In empty layout space: use the smallest (deepest) nested DropArea.
         const containerHits = collisions.filter(
           (collision) => dataFor(collision)?.kind === "container",
         );
         if (containerHits.length) return [smallest(containerHits)];
 
-        // 3) On a layout outline: allow dropping into that Section/Container/Grid.
+        // 4) On a layout outline: allow dropping into that Section/Container/Grid.
         const layoutHits = collisions.filter((collision) => {
           const data = dataFor(collision);
           return data?.kind === "node" &&
@@ -13507,3 +13607,5 @@ export default function UniversalBuilder({ target }: Props) {
 }
 // ELEMENTOR INDEPENDENT WIDTHS + PUBLIC LAYOUT V4 START
 // ELEMENTOR SIZE CONTROLS + DIMENSION INDICATORS V5 START
+
+// CONNECT_BUILDER_ELEMENTOR_LAYOUT_CLEANUP_V1

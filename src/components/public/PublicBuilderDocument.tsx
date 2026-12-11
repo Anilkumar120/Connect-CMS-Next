@@ -18,6 +18,7 @@ import {
   builderSpacingCss,
   combineBuilderSpacing,
 } from "@/lib/builder/spacing";
+import { builderBorderToCss, builderBorderToCssDeclarations } from "@/lib/builder/border";
 import {
   getResponsiveBuilderPropOverrides,
   resolveBuilderStyleInteraction,
@@ -132,51 +133,48 @@ function backgroundStyle(
   if (!background) return {};
   const style: CSSProperties = {};
   const isImageBackground = background.type === "image";
+  const color = responsive(background.color, device);
+  if (color) style.backgroundColor = color;
 
-  if (background.color) style.backgroundColor = responsive(background.color, device);
+  const layers: string[] = [];
   if (background.type === "gradient" && background.gradient) {
     const gradient = background.gradient;
     const stops = gradient.stops?.length
       ? gradient.stops.map((stop) => `${stop.color} ${stop.position}%`).join(", ")
       : `${gradient.color1 || "#3984e8"}, ${gradient.color2 || "#0c2f55"}`;
-    style.backgroundImage =
+    layers.push(
       gradient.type === "radial"
         ? `radial-gradient(${gradient.position || "center"}, ${stops})`
-        : `linear-gradient(${gradient.angle ?? 135}deg, ${stops})`;
+        : `linear-gradient(${gradient.angle ?? 135}deg, ${stops})`,
+    );
   }
-  if (
-    (background.type === "image" && background.image) ||
-    background.overlayImage
-  ) {
-    const url = imageUrl(background.image);
-    const overlayImage = imageUrl(background.overlayImage);
-    if (url || overlayImage) {
-      const overlay = Math.max(0, Math.min(1, background.overlayOpacity || 0));
-      const overlayColor =
-        `color-mix(in srgb, ${background.overlayColor || "#000000"} ${Math.round(overlay * 100)}%, transparent)`;
-      const layers = url ? [`url("${url.replace(/["\\]/g, "")}")`] : [];
-      if (overlayImage) {
-        layers.unshift(`url("${overlayImage.replace(/["\\]/g, "")}")`);
-      }
-      if (background.overlayColor && overlay > 0) {
-        layers.unshift(`linear-gradient(${overlayColor}, ${overlayColor})`);
-      }
-      style.backgroundImage = layers.join(", ");
-    }
+
+  const image = isImageBackground ? imageUrl(background.image) : "";
+  const overlayImage = imageUrl(background.overlayImage);
+  if (image) layers.push(`url("${image.replace(/["\\]/g, "")}")`);
+  if (overlayImage) layers.unshift(`url("${overlayImage.replace(/["\\]/g, "")}")`);
+
+  const overlayOpacity = Math.max(0, Math.min(1, Number(background.overlayOpacity) || 0));
+  if (background.overlayColor && overlayOpacity > 0) {
+    const overlayColor = `color-mix(in srgb, ${background.overlayColor} ${Math.round(overlayOpacity * 100)}%, transparent)`;
+    layers.unshift(`linear-gradient(${overlayColor}, ${overlayColor})`);
   }
+  if (layers.length) style.backgroundImage = layers.join(", ");
+
   if (background.positionX || background.positionY) {
     style.backgroundPosition = `${responsive(background.positionX, device) || "50%"} ${responsive(background.positionY, device) || "50%"}`;
-  } else if (background.position || isImageBackground) {
+  } else if (background.position || isImageBackground || overlayImage) {
     style.backgroundPosition = background.position || "center center";
   }
-  if (background.size || isImageBackground) {
-    style.backgroundSize = background.size || "contain";
-  }
-  if (background.repeat || isImageBackground) {
+  if (background.size || isImageBackground || overlayImage) style.backgroundSize = background.size || "contain";
+  if (background.repeat || isImageBackground || overlayImage) {
     style.backgroundRepeat = (background.repeat || "no-repeat") as CSSProperties["backgroundRepeat"];
   }
-  if (background.attachment || isImageBackground) {
+  if (background.attachment || isImageBackground || overlayImage) {
     style.backgroundAttachment = (background.attachment || "scroll") as CSSProperties["backgroundAttachment"];
+  }
+  if (background.blendMode) {
+    style.backgroundBlendMode = background.blendMode as CSSProperties["backgroundBlendMode"];
   }
   return style;
 }
@@ -288,12 +286,7 @@ function nodeStyleForDevice(
       combineBuilderSpacing(responsive(s.margin, device), responsive(s.styleMargin, device)),
     ),
   );
-  put("borderRadius", responsive(s.border?.radius, device));
-  if (s.border?.style && s.border.style !== "none") {
-    put("borderStyle", s.border.style);
-    put("borderWidth", s.border.width || "1px");
-    put("borderColor", responsive(s.border.color, device) || "#dbe3ed");
-  }
+  if (s.border) Object.assign(style, builderBorderToCss(s.border, device));
 
   if (s.typography) {
     put("fontFamily", s.typography.fontFamily);
@@ -400,6 +393,11 @@ function nodeStyle(node: BuilderNode): CSSProperties {
   }
 
   const result: Record<string, string | number> = {};
+  // Flex sizing properties always read from CSS variables so parent Flex
+  // layout rules can size children without competing with inline styles.
+  keys.add("flexGrow");
+  keys.add("flexShrink");
+  keys.add("flexBasis");
   keys.add("maxWidth");
   keys.add("minWidth");
   for (const key of keys) {
@@ -522,7 +520,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(layout, "grid-auto-rows", responsive(style.gridAutoRows, device) || "auto");
         add(layout, "grid-auto-flow", responsive(style.gridAutoFlow, device) || "row");
 
-        if (node.type === "section") {
+        if (node.type === "section" || node.type === "container") {
           const contentWidth = widgetProps.contentWidth || "boxed";
           const containerWidth = widgetProps.containerWidth || "1200px";
           add(layout, "width", "100%");
@@ -574,7 +572,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
               : 1;
 
             childRules.push(
-              `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{flex-grow:${flexGrow}!important;flex-shrink:${flexShrink}!important;flex-basis:${flexBasis}!important;min-width:${childMinWidth}!important;max-width:${childMaxWidth}!important;box-sizing:border-box!important}`,
+              `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{--builder-style-flex-grow:${flexGrow};--builder-style-flex-shrink:${flexShrink};--builder-style-flex-basis:${flexBasis};--builder-style-min-width:${childMinWidth};--builder-style-max-width:${childMaxWidth};box-sizing:border-box}`,
             );
           }        } else if (display === "flex" && direction.startsWith("column")) {
           for (const child of children) {
@@ -589,7 +587,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
               !resolvedChildWidth || String(resolvedChildWidth).trim() === "100%";
             if (isDefaultColumnWidth && resolvedWidthMode === "default") {
               childRules.push(
-                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}`,
+                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
               );
             }
           }
@@ -597,7 +595,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
           for (const child of children) {
             if (layoutTypes.has(child.type)) {
               childRules.push(
-                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}`,
+                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
               );
             }
           }
@@ -782,6 +780,33 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         addImageBoxTextStyles("description", style.imageBoxDescription, false);
         addImageBoxTextStyles("title", style.imageBoxTitle, true);
         addImageBoxTextStyles("description", style.imageBoxDescription, true);
+
+        const addImageBoxImageBorder = (
+          border: NonNullable<BuilderStyle["imageBoxImage"]>["border"],
+          hover: boolean,
+        ) => {
+          if (!border) return;
+          const declarations = new Map<string, string>();
+          const addDeclaration = (property: string, value: unknown) => {
+            const normalized = cssValue(value);
+            if (normalized !== undefined) declarations.set(property, normalized);
+          };
+          for (const [property, value] of Object.entries(builderBorderToCssDeclarations(border, device))) {
+            addDeclaration(property, value);
+          }
+          if (!declarations.size) return;
+          const imageSelector = `${selector} [data-builder-image-box-image="true"]`;
+          const selectorText = hover
+            ? `${selector}:hover [data-builder-image-box-image="true"]`
+            : imageSelector;
+          selectorRules.push(
+            `${selectorText}{${[...declarations.entries()]
+              .map(([property, value]) => `${property}:${value}`)
+              .join(";")}}`,
+          );
+        };
+        addImageBoxImageBorder(style.imageBoxImage?.border, false);
+        addImageBoxImageBorder(style.imageBoxImage?.hoverBorder, true);
       }
       if (root.size) {
         selectorRules.push(`${selector}{${[...root.entries()].map(([key, value]) => `${key.startsWith("--") ? key : `--builder-style-${key}`}:${value}`).join(";")}}`);
@@ -808,17 +833,8 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
 
         const interactionBorder = interaction.border;
         if (interactionBorder) {
-          if (interactionBorder.style !== undefined) {
-            addStyleVariable("borderStyle", interactionBorder.style);
-          }
-          if (interactionBorder.width !== undefined) {
-            addStyleVariable("borderWidth", interactionBorder.width);
-          }
-          if (interactionBorder.color !== undefined) {
-            addStyleVariable("borderColor", responsive(interactionBorder.color, device));
-          }
-          if (interactionBorder.radius !== undefined) {
-            addStyleVariable("borderRadius", responsive(interactionBorder.radius, device));
+          for (const [property, value] of Object.entries(builderBorderToCss(interactionBorder, device))) {
+            addStyleVariable(property, value);
           }
         }
 
@@ -870,18 +886,17 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
 
         if (node.type === "icon-list") {
           const itemSelector = `${selector} > li:hover`;
-          const itemDeclarations = [...declarations.entries()].map(
-            ([property, value]) => {
-              const cssProperty = property.replace(/^--builder-style-/, "");
-              return `${cssProperty}:${value}${cssProperty === "color" ? " !important" : ""}`;
-            },
-          );
           const itemColor = declarations.get("--builder-style-color");
-          const itemRule = `${itemSelector}{${itemDeclarations.join(";")}}`;
-          const descendantRule = itemColor
-            ? `${itemSelector} *{color:${itemColor} !important}`
-            : "";
-          selectorRules.push(`${itemRule}${descendantRule}`);
+          const itemDeclarations = [...declarations.entries()].map(
+            ([property, value]) => `${property}:${value}`,
+          );
+          if (itemColor) {
+            itemDeclarations.push(
+              `--builder-prop-icon-list-hover-color:${itemColor}`,
+              `color:${itemColor}`,
+            );
+          }
+          selectorRules.push(`${itemSelector}{${itemDeclarations.join(";")}}`);
         } else {
           selectorRules.push(
             `${selector}:hover{${[...declarations.entries()]
@@ -1466,9 +1481,18 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
           padding: "var(--builder-style-padding, 10px 18px)" as CSSProperties["padding"],
           margin: "var(--builder-style-margin, 0px)" as CSSProperties["margin"],
           borderRadius: "var(--builder-style-border-radius, 5px)" as CSSProperties["borderRadius"],
-          borderStyle: "var(--builder-style-border-style, none)" as CSSProperties["borderStyle"],
-          borderWidth: "var(--builder-style-border-width, 0px)" as CSSProperties["borderWidth"],
-          borderColor: "var(--builder-style-border-color, transparent)" as CSSProperties["borderColor"],
+          borderTopStyle: "var(--builder-style-border-top-style, none)" as CSSProperties["borderTopStyle"],
+          borderRightStyle: "var(--builder-style-border-right-style, none)" as CSSProperties["borderRightStyle"],
+          borderBottomStyle: "var(--builder-style-border-bottom-style, none)" as CSSProperties["borderBottomStyle"],
+          borderLeftStyle: "var(--builder-style-border-left-style, none)" as CSSProperties["borderLeftStyle"],
+          borderTopWidth: "var(--builder-style-border-top-width, 0px)" as CSSProperties["borderTopWidth"],
+          borderRightWidth: "var(--builder-style-border-right-width, 0px)" as CSSProperties["borderRightWidth"],
+          borderBottomWidth: "var(--builder-style-border-bottom-width, 0px)" as CSSProperties["borderBottomWidth"],
+          borderLeftWidth: "var(--builder-style-border-left-width, 0px)" as CSSProperties["borderLeftWidth"],
+          borderTopColor: "var(--builder-style-border-top-color, transparent)" as CSSProperties["borderTopColor"],
+          borderRightColor: "var(--builder-style-border-right-color, transparent)" as CSSProperties["borderRightColor"],
+          borderBottomColor: "var(--builder-style-border-bottom-color, transparent)" as CSSProperties["borderBottomColor"],
+          borderLeftColor: "var(--builder-style-border-left-color, transparent)" as CSSProperties["borderLeftColor"],
           backgroundColor: "var(--builder-style-background-color, #0c2f55)" as CSSProperties["backgroundColor"],
           backgroundImage: "var(--builder-style-background-image, none)" as CSSProperties["backgroundImage"],
           backgroundPosition: "var(--builder-style-background-position, center)" as CSSProperties["backgroundPosition"],
@@ -1585,10 +1609,10 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
           const target = item.linkTarget === "_blank" ? "_blank" : undefined;
           const itemContent = isDynamic ? (
             <BuilderDynamicLink destination={dynamicDestination}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: iconGap, color: styleProp("linkColor", "inherit"), textDecoration: "none" }}>{content}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: iconGap, color: `var(--builder-prop-icon-list-hover-color, ${styleProp("linkColor", "inherit")})`, textDecoration: "none" }}>{content}</span>
             </BuilderDynamicLink>
           ) : href && href !== "#" ? (
-            <a href={href} target={target} rel={target ? "noopener noreferrer" : undefined} style={{ display: "inline-flex", alignItems: "center", gap: iconGap, color: styleProp("linkColor", "inherit"), textDecoration: "none" }}>{content}</a>
+            <a href={href} target={target} rel={target ? "noopener noreferrer" : undefined} style={{ display: "inline-flex", alignItems: "center", gap: iconGap, color: `var(--builder-prop-icon-list-hover-color, ${styleProp("linkColor", "inherit")})`, textDecoration: "none" }}>{content}</a>
           ) : (
             <span style={{ display: "inline-flex", alignItems: "center", gap: iconGap }}>{content}</span>
           );
@@ -1600,7 +1624,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
                 alignItems: "center",
                 minWidth: 0,
                 gap: iconGap,
-                color: styleProp("textColor", "inherit"),
+                color: `var(--builder-prop-icon-list-hover-color, ${styleProp("textColor", "inherit")})`,
                 borderBottom: `var(--builder-prop-divider-border, ${props.divider ? `1px solid ${styleProp("dividerColor", "#e2e8f0")}` : "none"})`,
                 paddingBottom: `var(--builder-prop-divider-padding, ${props.divider ? "8px" : "0px"})`,
               }}
@@ -1616,6 +1640,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const position = stringProp("imagePosition", "top");
     const img = src ? (
       <img
+        data-builder-image-box-image="true"
         src={src}
         alt={stringProp("alt")}
         title={stringProp("title") || undefined}
@@ -2314,3 +2339,5 @@ export default function PublicBuilderDocument({
   );
 }
 /* ELEMENTOR INDEPENDENT WIDTHS + PUBLIC LAYOUT V4 START */
+
+// CONNECT_BUILDER_ELEMENTOR_LAYOUT_CLEANUP_V1

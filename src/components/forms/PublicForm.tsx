@@ -1,13 +1,17 @@
-﻿
+
 "use client";
 
 import {
   useState,
+  useRef,
   type ChangeEvent,
   type FormEvent,
   type FocusEvent,
   type KeyboardEvent,
+  type CSSProperties,
 } from "react";
+import sanitizeHtml from "sanitize-html";
+import Script from "next/script";
 
 import type { FormField } from "@/lib/forms";
 
@@ -28,7 +32,15 @@ const STRUCTURAL_FIELDS = [
   "divider",
   "section",
   "page-break",
+  "recaptcha_v3",
+  "honeypot",
 ];
+
+function safeCssValue(value: unknown, fallback: string): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 180) return fallback;
+  const candidate = value.trim();
+  return /^[#(),.%/\w\s-]+$/i.test(candidate) ? candidate : fallback;
+}
 type PublicFieldPosition = {
   columnStart: number;
   columnWidth: number;
@@ -126,7 +138,13 @@ export default function PublicForm({
 
     for (const field of fields) {
       if (field.type === "hidden") {
-        initial[field.id] = field.placeholder ?? "";
+        initial[field.id] = field.defaultValue ?? field.placeholder ?? "";
+      } else if (field.defaultValue && field.type !== "password") {
+        initial[field.id] = (field.type === "multi-select" || (field.type === "dropdown" && field.multiple === true))
+          ? field.defaultValue.split(/[\n,]/).map((value) => value.trim()).filter(Boolean)
+          : field.type === "checkbox" && (field.options ?? []).length > 0
+            ? field.defaultValue.split(/[\n,]/).map((value) => value.trim()).filter(Boolean)
+            : field.defaultValue;
       }
 
       if (field.type === "scale") {
@@ -142,12 +160,19 @@ export default function PublicForm({
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [complete, setComplete] = useState(false);
+  const [buttonHovered, setButtonHovered] = useState(false);
+  const [activeStep, setActiveStep] = useState(0);
+  const formElementRef = useRef<HTMLFormElement>(null);
 
   // Searchable City dropdown state
   const [citySearch, setCitySearch] = useState<Record<string, string>>({});
   const [cityDropdownOpen, setCityDropdownOpen] = useState<
     Record<string, boolean>
   >({});
+
+  function setValue(fieldId: string, value: unknown) {
+    setValues((current) => ({ ...current, [fieldId]: value }));
+  }
 
   const look =
     styles && typeof styles === "object"
@@ -164,59 +189,156 @@ export default function PublicForm({
       ? (formSettings.formMessages as Record<string, unknown>)
       : {};
 
-  const primaryColor =
-    typeof look.primaryColor === "string"
-      ? look.primaryColor
-      : "#0c2f55";
+  const primaryColor = safeCssValue(look.buttonBackground ?? look.primaryColor, "#0c2f55");
   const submitButtonText =
-    typeof formMessages.submitButtonText === "string" &&
-    formMessages.submitButtonText.trim()
+    typeof formMessages.submitButtonText === "string" && formMessages.submitButtonText.trim()
       ? formMessages.submitButtonText
       : "Submit";
+  const showLabels = formSettings.showLabels !== false;
+  const showRequiredMark = formSettings.showRequiredMark !== false;
+  const advanced = formSettings.advanced && typeof formSettings.advanced === "object" && !Array.isArray(formSettings.advanced)
+    ? formSettings.advanced as Record<string, unknown>
+    : {};
+  const safeSlug = slug.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const formId = typeof advanced.htmlId === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(advanced.htmlId) ? advanced.htmlId : undefined;
+  const extraClasses = typeof advanced.cssClasses === "string" ? advanced.cssClasses.split(/\s+/).filter((item) => /^[a-zA-Z_][a-zA-Z0-9_-]{0,60}$/.test(item)).join(" ") : "";
+  const submitButtonId = typeof advanced.submitButtonId === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(advanced.submitButtonId) ? advanced.submitButtonId : undefined;
+  const displayTitle = formSettings.displayTitle !== false;
+  const displayDescription = formSettings.displayDescription !== false;
+  const recaptchaV2Field = fields.find((field) => field.type === "recaptcha");
+  const recaptchaV3Field = fields.find((field) => field.type === "recaptcha_v3");
+  const recaptchaEnabled = advanced.recaptchaEnabled === true || Boolean(recaptchaV3Field);
+  const recaptchaSiteKey = (typeof recaptchaV3Field?.siteKey === "string" && recaptchaV3Field.siteKey.trim()) || (typeof advanced.recaptchaSiteKey === "string" ? advanced.recaptchaSiteKey.trim() : "");
+  const recaptchaV2SiteKey = typeof recaptchaV2Field?.siteKey === "string" ? recaptchaV2Field.siteKey.trim() : "";
+  const recaptchaScriptUrl = recaptchaEnabled && recaptchaSiteKey
+    ? `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(recaptchaSiteKey)}`
+    : recaptchaV2Field && recaptchaV2SiteKey
+      ? "https://www.google.com/recaptcha/api.js"
+      : "";
+
+  const formBackground = safeCssValue(look.formBackground, "#ffffff");
+  const formMaxWidth = safeCssValue(look.formMaxWidth, "720px");
+  const formPadding = safeCssValue(look.formPadding, preview ? "16px" : "32px");
+  const formBorderStyle = safeCssValue(look.formBorderStyle, "none");
+  const formBorderWidth = safeCssValue(look.formBorderWidth, "1px");
+  const formBorderColor = safeCssValue(look.formBorderColor, "#e2e8f0");
+  const formBorderRadius = safeCssValue(look.formBorderRadius, "12px");
+  const formBoxShadow = safeCssValue(look.formBoxShadow, preview ? "none" : "0 8px 36px #152b4512");
+  const labelColor = safeCssValue(look.labelColor, "#19283a");
+  const labelFontFamily = safeCssValue(look.labelFontFamily, "inherit");
+  const labelFontSize = safeCssValue(look.labelFontSize, "14px");
+  const labelFontWeight = safeCssValue(look.labelFontWeight, "600");
+  const labelLineHeight = safeCssValue(look.labelLineHeight, "1.4");
+  const labelLetterSpacing = safeCssValue(look.labelLetterSpacing, "0px");
+  const labelTextTransform = safeCssValue(look.labelTextTransform, "none");
+  const labelSpacing = safeCssValue(look.labelSpacing, "7px");
+  const fieldTextColor = safeCssValue(look.fieldTextColor, "#19283a");
+  const fieldBackground = safeCssValue(look.fieldBackground, "#ffffff");
+  const fieldBorderStyle = safeCssValue(look.fieldBorderStyle, "solid");
+  const fieldBorderWidth = safeCssValue(look.fieldBorderWidth, "1px");
+  const fieldBorderColor = safeCssValue(look.fieldBorderColor, "#ccd5e0");
+  const fieldBorderRadius = safeCssValue(look.fieldBorderRadius, "7px");
+  const fieldPadding = safeCssValue(look.fieldPadding, "11px 12px");
+  const fieldFontFamily = safeCssValue(look.fieldFontFamily, "inherit");
+  const fieldFontSize = safeCssValue(look.fieldFontSize, "14px");
+  const fieldLineHeight = safeCssValue(look.fieldLineHeight, "1.4");
+  const fieldLetterSpacing = safeCssValue(look.fieldLetterSpacing, "0px");
+  const fieldFocusColor = safeCssValue(look.fieldFocusColor, "#3984e8");
+  const buttonBackground = safeCssValue(buttonHovered ? look.buttonHoverBackground : look.buttonBackground ?? look.primaryColor, primaryColor);
+  const buttonTextColor = safeCssValue(buttonHovered ? look.buttonHoverTextColor : look.buttonTextColor, "#ffffff");
+  const buttonBorderStyle = safeCssValue(look.buttonBorderStyle, "none");
+  const buttonBorderWidth = safeCssValue(look.buttonBorderWidth, "1px");
+  const buttonBorderColor = safeCssValue(look.buttonBorderColor, "#0c2f55");
+  const buttonBorderRadius = safeCssValue(look.buttonBorderRadius, "7px");
+  const buttonPadding = safeCssValue(look.buttonPadding, "12px 22px");
+  const buttonFontFamily = safeCssValue(look.buttonFontFamily, "inherit");
+  const buttonFontSize = safeCssValue(look.buttonFontSize, "14px");
+  const buttonFontWeight = safeCssValue(look.buttonFontWeight, "700");
+  const buttonLineHeight = safeCssValue(look.buttonLineHeight, "1.4");
+  const buttonLetterSpacing = safeCssValue(look.buttonLetterSpacing, "0px");
+  const buttonTextTransform = safeCssValue(look.buttonTextTransform, "none");
+  const buttonColumnWidth = ["25%", "33%", "50%", "66%", "75%", "100%"].includes(String(formSettings.buttonColumnWidth))
+    ? String(formSettings.buttonColumnWidth)
+    : "100%";
+  const buttonAlignment = ["left", "center", "right"].includes(String(formSettings.buttonAlignment))
+    ? String(formSettings.buttonAlignment)
+    : safeCssValue(look.buttonAlignment, "left");
+  const buttonWidth = safeCssValue(look.buttonWidth, "auto");
+  const htmlColor = safeCssValue(look.htmlColor, fieldTextColor);
+  const htmlFontFamily = safeCssValue(look.htmlFontFamily, "inherit");
+  const htmlFontSize = safeCssValue(look.htmlFontSize, "14px");
+  const htmlLineHeight = safeCssValue(look.htmlLineHeight, "1.6");
+  const htmlSpacing = safeCssValue(look.htmlSpacing, "8px");
+  const stepColor = safeCssValue(look.stepColor, "#667085");
+  const stepActiveColor = safeCssValue(look.stepActiveColor, "#0c2f55");
+  const stepProgressBackground = safeCssValue(look.stepProgressBackground, "#e4e7ec");
+  const stepProgressHeight = safeCssValue(look.stepProgressHeight, "6px");
+  const stepIndicatorType = ["none", "number", "text", "progress"].includes(String(formSettings.stepIndicatorType))
+    ? String(formSettings.stepIndicatorType)
+    : "none";
+  const previousButtonText = typeof formMessages.previousButtonText === "string" && formMessages.previousButtonText.trim()
+    ? formMessages.previousButtonText : "Previous";
+  const nextButtonText = typeof formMessages.nextButtonText === "string" && formMessages.nextButtonText.trim()
+    ? formMessages.nextButtonText : "Next";
 
   const fieldPositions = getPublicFieldPositions(fields, settings);
-  const fieldGridStyle = (fieldId: string) => {
-    const position = fieldPositions.get(fieldId) ?? {
-      columnStart: 1,
-      columnWidth: 12,
-      row: 1,
-    };
+  const stepCount = Math.max(1, fields.filter((field) => field.type === "page-break").length + 1);
+  const fieldSteps = new Map<string, number>();
+  let stepCursor = 0;
+  for (const field of fields) {
+    if (field.type === "page-break") {
+      stepCursor += 1;
+      fieldSteps.set(field.id, stepCursor);
+    } else {
+      fieldSteps.set(field.id, stepCursor);
+    }
+  }
+  const visibleFields = fields.filter((field) =>
+    field.type === "hidden" || (field.type !== "page-break" && field.type !== "recaptcha_v3" && field.type !== "honeypot" && (fieldSteps.get(field.id) ?? 0) === activeStep),
+  );
+  const fieldGridStyle = (fieldId: string): CSSProperties => {
+    const position = fieldPositions.get(fieldId) ?? { columnStart: 1, columnWidth: 12, row: 1 };
+    const field = fields.find((item) => item.id === fieldId);
     return {
-      gridColumn: `${position.columnStart} / span ${position.columnWidth}`,
-      gridRow: String(position.row),
-      minWidth: 0,
-    };
+      "--form-column-start": String(position.columnStart),
+      "--form-column-span": String(position.columnWidth),
+      "--form-column-span-tablet": String(field?.columnWidthTablet ?? position.columnWidth),
+      "--form-column-span-mobile": String(field?.columnWidthMobile ?? 12),
+      "--form-row": String(position.row),
+    } as CSSProperties;
   };
 
-  const setValue = (id: string, value: unknown) => {
-    setValues((current) => ({
-      ...current,
-      [id]: value,
-    }));
+  const labelStyle: CSSProperties = {
+    display: showLabels ? "block" : "none",
+    marginBottom: labelSpacing,
+    fontWeight: labelFontWeight,
+    fontSize: labelFontSize,
+    fontFamily: labelFontFamily,
+    lineHeight: labelLineHeight,
+    letterSpacing: labelLetterSpacing,
+    textTransform: labelTextTransform as CSSProperties["textTransform"],
+    color: labelColor,
   };
 
-  const labelStyle = {
-    display: "block",
-    marginBottom: 7,
-    fontWeight: 600,
-    fontSize: 14,
-  } as const;
-
-  const inputStyle = {
+  const inputStyle: CSSProperties = {
     width: "100%",
-    padding: "11px 12px",
-    border: "1px solid #ccd5e0",
-    borderRadius: 7,
-    font: "inherit",
-    background: "#fff",
-    color: "#19283a",
-    boxSizing: "border-box" as const,
+    padding: fieldPadding,
+    border: `${fieldBorderWidth} ${fieldBorderStyle} ${fieldBorderColor}`,
+    borderRadius: fieldBorderRadius,
+    fontFamily: fieldFontFamily,
+    fontSize: fieldFontSize,
+    lineHeight: fieldLineHeight,
+    letterSpacing: fieldLetterSpacing,
+    background: fieldBackground,
+    color: fieldTextColor,
+    boxSizing: "border-box",
   };
 
-  const fieldContainerStyle = {
+  const fieldContainerStyle: CSSProperties = {
     display: "grid",
     gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
-    gap: 20,
+    rowGap: safeCssValue(look.rowsGap, "18px"),
+    columnGap: safeCssValue(look.columnsGap, "16px"),
     alignItems: "start",
   };
 
@@ -241,7 +363,7 @@ export default function PublicForm({
 
   function isCityDropdown(field: FormField) {
     return (
-      field.type === "dropdown" &&
+      ["dropdown", "select"].includes(field.type) &&
       field.label.trim().toLowerCase() === "city"
     );
   }
@@ -282,6 +404,32 @@ export default function PublicForm({
     }
   }
 
+  function validateCurrentStep(): boolean {
+    const currentFields = fields.filter((field) => field.type !== "page-break" && field.type !== "hidden" && (fieldSteps.get(field.id) ?? 0) === activeStep);
+    for (const field of currentFields) {
+      if (!field.required) continue;
+      if (field.type === "checkbox" && (field.options ?? []).length > 0) {
+        const selected = values[field.id];
+        if (!Array.isArray(selected) || selected.length === 0) {
+          setError(`${field.label} is required.`);
+          return false;
+        }
+      }
+      if (["consent", "acceptance"].includes(field.type) && values[field.id] !== true) {
+        setError(`${field.label} is required.`);
+        return false;
+      }
+      if (["file", "image", "upload"].includes(field.type) && !(files[field.id]?.length)) {
+        setError(`${field.label} is required.`);
+        return false;
+      }
+    }
+    const formElement = formElementRef.current;
+    if (formElement && !formElement.reportValidity()) return false;
+    setError("");
+    return true;
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -289,6 +437,7 @@ export default function PublicForm({
     setMessage("");
 
     if (loading) return;
+    if (!validateCurrentStep()) return;
 
     // Validate that a real City option was selected.
     for (const field of fields) {
@@ -314,6 +463,30 @@ export default function PublicForm({
       body.set("data", JSON.stringify(values));
       body.set("_website", String(honeypot ?? ""));
 
+      if (recaptchaV2Field) {
+        const v2Response = new FormData(formElement).get("g-recaptcha-response");
+        if (typeof v2Response !== "string" || !v2Response.trim()) {
+          throw new Error("Please complete the reCAPTCHA check.");
+        }
+        body.set("_recaptchaV2Token", v2Response);
+      }
+
+      if (recaptchaEnabled) {
+        if (!recaptchaSiteKey) throw new Error("The form's reCAPTCHA site key has not been configured.");
+        type RecaptchaApi = {
+          ready: (callback: () => void) => void;
+          execute: (siteKey: string, options: { action: string }) => Promise<string>;
+        };
+        const recaptcha = (window as Window & { grecaptcha?: RecaptchaApi }).grecaptcha;
+        if (!recaptcha) throw new Error("reCAPTCHA is still loading. Please reload the page and try again.");
+        const token = await new Promise<string>((resolve, reject) => {
+          recaptcha.ready(() => {
+            void recaptcha.execute(recaptchaSiteKey, { action: "connect_form_submit" }).then(resolve).catch(() => reject(new Error("reCAPTCHA verification could not be started.")));
+          });
+        });
+        body.set("_recaptchaToken", token);
+      }
+
       for (const [fieldId, selectedFiles] of Object.entries(files)) {
         for (const file of selectedFiles) {
           body.append(`file:${fieldId}`, file);
@@ -333,6 +506,7 @@ export default function PublicForm({
       let result: {
         success?: boolean;
         message?: string;
+        redirectUrl?: string;
       };
 
       try {
@@ -349,11 +523,12 @@ export default function PublicForm({
         );
       }
 
+      if (result.redirectUrl && (/^https?:\/\//i.test(result.redirectUrl) || (result.redirectUrl.startsWith("/") && !result.redirectUrl.startsWith("//")))) {
+        window.location.assign(result.redirectUrl);
+        return;
+      }
       setComplete(true);
-      setMessage(
-        result.message ||
-          "Thank you. Your response has been received."
-      );
+      setMessage(result.message || "Thank you. Your response has been received.");
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -368,46 +543,40 @@ export default function PublicForm({
   if (complete) {
     return (
       <section
-        className="public-form-card"
+        className={`public-form-card ${extraClasses}`}
+        data-form-slug={safeSlug}
+        id={formId}
         role="status"
         style={{
-          maxWidth: 720,
-          margin: "48px auto",
-          padding: 32,
-          borderRadius: 12,
-          background: "#fff",
-          color: "#19283a",
-          boxShadow: "0 8px 36px #152b4512",
+          maxWidth: preview ? "100%" : formMaxWidth, margin: preview ? 0 : "48px auto", padding: formPadding,
+          border: `${formBorderWidth} ${formBorderStyle} ${formBorderColor}`, borderRadius: formBorderRadius,
+          background: formBackground, color: fieldTextColor, boxShadow: formBoxShadow, boxSizing: "border-box",
         }}
       >
-        <h1>{title}</h1>
-        <p>{message}</p>
+        {displayTitle ? <h1 style={{ marginTop: 0, color: labelColor }}>{title}</h1> : null}
+        <p style={{ color: safeCssValue(look.successMessageColor, "#067647"), fontSize: safeCssValue(look.messageFontSize, "14px") }}>{message}</p>
       </section>
     );
   }
 
   return (
     <section
-      className="public-form-card"
+      className={`public-form-card ${extraClasses}`}
+      data-form-slug={safeSlug}
+      id={formId}
       style={{
-        maxWidth: preview ? "100%" : 720,
-        margin: preview ? 0 : "48px auto",
-        padding: preview ? 16 : 32,
-        borderRadius: 12,
-        background: "#fff",
-        boxShadow: preview ? "none" : "0 8px 36px #152b4512",
-        color: "#19283a",
+        maxWidth: preview ? "100%" : formMaxWidth, margin: preview ? 0 : "48px auto", padding: formPadding,
+        border: `${formBorderWidth} ${formBorderStyle} ${formBorderColor}`, borderRadius: formBorderRadius,
+        background: formBackground, boxShadow: formBoxShadow, color: fieldTextColor, boxSizing: "border-box",
       }}
     >
-      <h1 style={{ margin: "0 0 8px", fontSize: 30 }}>
-        {title}
-      </h1>
+      {displayTitle ? <h1 style={{ margin: "0 0 8px", fontSize: 30, color: labelColor, fontFamily: labelFontFamily }}>{title}</h1> : null}
 
-      {description && (
+      {displayDescription && description && (
         <p
           style={{
             margin: "0 0 26px",
-            color: "#637286",
+            color: fieldTextColor,
             lineHeight: 1.65,
           }}
         >
@@ -415,7 +584,11 @@ export default function PublicForm({
         </p>
       )}
 
+      {!preview && recaptchaScriptUrl ? (
+        <Script src={recaptchaScriptUrl} strategy="afterInteractive" />
+      ) : null}
       <form
+        ref={formElementRef}
         onSubmit={(event) => {
           if (preview) {
             event.preventDefault();
@@ -425,41 +598,42 @@ export default function PublicForm({
         }}
       >
         {/* Honeypot anti-spam field */}
-        <div
-          aria-hidden="true"
-          style={{
-            position: "absolute",
-            left: "-10000px",
-            width: 1,
-            height: 1,
-            overflow: "hidden",
-          }}
-        >
-          <label htmlFor="website-address">
-            Leave this field empty
-          </label>
-
-          <input
-            id="website-address"
-            name="_website"
-            tabIndex={-1}
-            autoComplete="off"
-          />
-        </div>
+        {formSettings.honeypotEnabled !== false || fields.some((field) => field.type === "honeypot") ? (
+          <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+            <label htmlFor={`website-address-${safeSlug}`}>Leave this field empty</label>
+            <input id={`website-address-${safeSlug}`} name="_website" tabIndex={-1} autoComplete="off" />
+          </div>
+        ) : null}
 
         <style>{`
-          @media (max-width: 640px) {
-            .public-form-fields-grid {
-              grid-template-columns: minmax(0, 1fr) !important;
-            }
-            .public-form-fields-grid > * {
-              grid-column: 1 / -1 !important;
-              grid-row: auto !important;
-            }
-          }
+          .public-form-card[data-form-slug="${safeSlug}"] .public-form-fields-grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); row-gap:${safeCssValue(look.rowsGap,"18px")}; column-gap:${safeCssValue(look.columnsGap,"16px")}; }
+          .public-form-card[data-form-slug="${safeSlug}"] .public-form-fields-grid > .public-form-field { grid-column:var(--form-column-start) / span var(--form-column-span); grid-row:var(--form-row); min-width:0; }
+          .public-form-card[data-form-slug="${safeSlug}"] input:focus, .public-form-card[data-form-slug="${safeSlug}"] select:focus, .public-form-card[data-form-slug="${safeSlug}"] textarea:focus { outline:2px solid ${fieldFocusColor}; outline-offset:1px; border-color:${fieldFocusColor}; }
+          .public-form-card[data-form-slug="${safeSlug}"] input::placeholder, .public-form-card[data-form-slug="${safeSlug}"] textarea::placeholder { color:${safeCssValue(look.fieldPlaceholderColor,"#98a2b3")}; }
+          @media (max-width:1024px) { .public-form-card[data-form-slug="${safeSlug}"] .public-form-fields-grid > .public-form-field { grid-column:span var(--form-column-span-tablet); grid-row:auto; } }
+          @media (max-width:640px) { .public-form-card[data-form-slug="${safeSlug}"] .public-form-fields-grid { grid-template-columns:repeat(12,minmax(0,1fr)); } .public-form-card[data-form-slug="${safeSlug}"] .public-form-fields-grid > .public-form-field { grid-column:span var(--form-column-span-mobile); grid-row:auto; } }
         `}</style>
+        {stepCount > 1 && stepIndicatorType !== "none" ? (
+          <div className="public-form-step-indicator" aria-live="polite" style={{ margin: "0 0 20px", color: stepColor }}>
+            {stepIndicatorType === "progress" ? (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 7, fontSize: 12 }}>
+                  <span>{`Step ${activeStep + 1} of ${stepCount}`}</span>
+                  <span>{`${Math.round(((activeStep + 1) / stepCount) * 100)}%`}</span>
+                </div>
+                <div style={{ height: stepProgressHeight, overflow: "hidden", borderRadius: 999, background: stepProgressBackground }}>
+                  <div style={{ width: `${((activeStep + 1) / stepCount) * 100}%`, height: "100%", borderRadius: 999, background: stepActiveColor, transition: "width 180ms ease" }} />
+                </div>
+              </>
+            ) : stepIndicatorType === "text" ? (
+              <strong style={{ color: stepActiveColor }}>{fields.filter((field) => field.type === "page-break")[activeStep - 1]?.label || `Step ${activeStep + 1}`}</strong>
+            ) : (
+              <strong style={{ color: stepActiveColor }}>{`Step ${activeStep + 1} of ${stepCount}`}</strong>
+            )}
+          </div>
+        ) : null}
         <div className="public-form-fields-grid" style={fieldContainerStyle}>
-          {fields.map((field) => {
+          {visibleFields.map((field) => {
             const options = field.options ?? [];
 
             if (field.type === "hidden") {
@@ -470,6 +644,20 @@ export default function PublicForm({
                   name={field.id}
                   value={String(values[field.id] ?? "")}
                 />
+              );
+            }
+
+            if (field.type === "recaptcha") {
+              return (
+                <div key={field.id} className="public-form-field" style={fieldGridStyle(field.id)}>
+                  {preview ? (
+                    <div style={{ padding: 14, border: "1px dashed #98a2b3", borderRadius: 6, color: "#667085", fontSize: 12 }}>reCAPTCHA checkbox preview — verified on the published form.</div>
+                  ) : recaptchaV2SiteKey ? (
+                    <div className="g-recaptcha" data-sitekey={recaptchaV2SiteKey} />
+                  ) : (
+                    <p role="alert" style={{ color: "#b42318", fontSize: 12 }}>reCAPTCHA site key is missing.</p>
+                  )}
+                </div>
               );
             }
 
@@ -490,7 +678,7 @@ export default function PublicForm({
 
             if (field.type === "section") {
               return (
-                <div key={field.id} style={fieldGridStyle(field.id)}>
+                <div key={field.id} className={`public-form-field ${String(field.cssClass || "").split(/\s+/).filter((part) => /^[a-zA-Z_][a-zA-Z0-9_-]{0,60}$/.test(part)).join(" ")}`} style={fieldGridStyle(field.id)}>
                   <h2
                     style={{
                       margin: 0,
@@ -504,33 +692,31 @@ export default function PublicForm({
               );
             }
 
-            if (field.type === "page-break") {
-              return (
-                <hr
-                  key={field.id}
-                  style={{
-                    ...fieldGridStyle(field.id),
-                    width: "100%",
-                    border: 0,
-                    borderTop: "2px dashed #ccd5e0",
-                    margin: "12px 0",
-                  }}
-                />
-              );
-            }
+            if (field.type === "page-break") return null;
 
             if (field.type === "html") {
+              const safeContent = sanitizeHtml(field.content || field.label || "", {
+                allowedTags: ["a", "abbr", "b", "blockquote", "br", "code", "div", "em", "h2", "h3", "h4", "hr", "i", "img", "li", "ol", "p", "small", "span", "strong", "u", "ul"],
+                allowedAttributes: {
+                  a: ["href", "name", "target", "rel"],
+                  img: ["src", "alt", "width", "height", "loading"],
+                  "*": ["class"],
+                },
+                allowedSchemes: ["http", "https", "mailto"],
+                transformTags: {
+                  a: (tagName, attributes) => ({
+                    tagName,
+                    attribs: { ...attributes, target: "_blank", rel: "noopener noreferrer nofollow" },
+                  }),
+                },
+              });
               return (
                 <div
                   key={field.id}
-                  style={{
-                    ...fieldGridStyle(field.id),
-                    color: "#637286",
-                    lineHeight: 1.6,
-                  }}
-                >
-                  {field.label}
-                </div>
+                  className="public-form-field"
+                  style={{ ...fieldGridStyle(field.id), color: htmlColor, fontFamily: htmlFontFamily, fontSize: htmlFontSize, lineHeight: htmlLineHeight, marginBlock: htmlSpacing }}
+                  dangerouslySetInnerHTML={{ __html: safeContent }}
+                />
               );
             }
 
@@ -547,16 +733,17 @@ export default function PublicForm({
             };
 
             return (
-              <div key={field.id} style={fieldGridStyle(field.id)}>
+              <div key={field.id} className={`public-form-field ${String(field.cssClass || "").split(/\s+/).filter((part) => /^[a-zA-Z_][a-zA-Z0-9_-]{0,60}$/.test(part)).join(" ")}`} style={fieldGridStyle(field.id)}>
                 <label
                   htmlFor={field.id}
                   style={labelStyle}
                 >
                   {field.label}
-                  {field.required && (
+                  {field.required && showRequiredMark && (
                     <span aria-hidden="true"> *</span>
                   )}
                 </label>
+                {field.helpText ? <small style={{ display: "block", margin: "-2px 0 7px", color: "#667085", fontSize: 12, lineHeight: 1.45 }}>{field.helpText}</small> : null}
 
                 {/* Text fields */}
                 {[
@@ -640,11 +827,18 @@ export default function PublicForm({
                   />
                 )}
 
+                {/* Password */}
+                {field.type === "password" && (
+                  <input {...common} type="password" required={field.required} autoComplete="new-password" onChange={(event) => handleInputChange(field, event)} />
+                )}
+
                 {/* Number */}
                 {field.type === "number" && (
                   <input
                     {...common}
                     type="number"
+                    min={field.min}
+                    max={field.max}
                     required={field.required}
                     onChange={(event) =>
                       handleInputChange(field, event)
@@ -653,10 +847,10 @@ export default function PublicForm({
                 )}
 
                 {/* Paragraph */}
-                {field.type === "paragraph" && (
+                {["paragraph", "textarea"].includes(field.type) && (
                   <textarea
                     {...common}
-                    rows={4}
+                    rows={field.rows || 4}
                     required={field.required}
                     style={{
                       ...inputStyle,
@@ -858,8 +1052,8 @@ export default function PublicForm({
                 )}
 
                 {/* Normal Dropdown - other fields */}
-                {field.type === "dropdown" &&
-                  !isCityDropdown(field) && (
+                {["dropdown", "select"].includes(field.type) &&
+                  !isCityDropdown(field) && field.multiple !== true && (
                     <select
                       {...common}
                       required={field.required}
@@ -880,8 +1074,8 @@ export default function PublicForm({
                     </select>
                   )}
 
-                {/* Multi select */}
-                {field.type === "multi-select" && (
+                {/* Elementor Select can be configured for multiple values; keep legacy Multi Select support. */}
+                {(((field.type === "dropdown" || field.type === "select") && field.multiple === true) || field.type === "multi-select") && (
                   <select
                     {...common}
                     multiple
@@ -900,6 +1094,7 @@ export default function PublicForm({
                         )
                       )
                     }
+                    style={{ ...inputStyle, minHeight: 104 }}
                   >
                     {options.map((option) => (
                       <option key={option} value={option}>
@@ -947,34 +1142,33 @@ export default function PublicForm({
                   </div>
                 )}
 
-                {/* Checkbox */}
-                {field.type === "checkbox" && (
-                  <label
-                    style={{
-                      display: "flex",
-                      gap: 9,
-                      alignItems: "center",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={values[field.id] === true}
-                      required={field.required}
-                      onChange={(event) =>
-                        setValue(
-                          field.id,
-                          event.target.checked
-                        )
-                      }
-                    />
-
-                    {field.placeholder || "Yes"}
+                {/* Checkbox: multiple choices when options are provided; otherwise a single toggle. */}
+                {field.type === "checkbox" && (options.length > 0 ? (
+                  <div role="group" aria-label={field.label} style={{ display: "grid", gap: 8 }}>
+                    {options.map((option) => {
+                      const selected = Array.isArray(values[field.id]) ? values[field.id] as string[] : [];
+                      return (
+                        <label key={option} style={{ display: "flex", gap: 9, alignItems: "center", cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            value={option}
+                            checked={selected.includes(option)}
+                            onChange={(event) => setValue(field.id, event.target.checked ? [...selected, option] : selected.filter((item) => item !== option))}
+                          />
+                          {option}
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <label style={{ display: "flex", gap: 9, alignItems: "center", cursor: "pointer" }}>
+                    <input type="checkbox" checked={values[field.id] === true} required={field.required} onChange={(event) => setValue(field.id, event.target.checked)} />
+                    {field.placeholder || field.label || "Yes"}
                   </label>
-                )}
+                ))}
 
                 {/* Consent */}
-                {field.type === "consent" && (
+                {["consent", "acceptance"].includes(field.type) && (
                   <label
                     style={{
                       display: "flex",
@@ -996,7 +1190,7 @@ export default function PublicForm({
                     />
 
                     <span>
-                      {field.placeholder || field.label}
+                      {field.acceptanceText || field.placeholder || field.label}
                     </span>
                   </label>
                 )}
@@ -1068,25 +1262,30 @@ export default function PublicForm({
                 )}
 
                 {/* File and image upload */}
-                {["file", "image"].includes(field.type) && (
+                {["file", "image", "upload"].includes(field.type) && (
                   <input
                     id={field.id}
                     name={field.id}
                     type="file"
                     required={field.required}
-                    multiple
+                    multiple={field.multiple === true}
                     accept={
                       field.type === "image"
                         ? "image/png,image/jpeg,image/gif,image/webp"
-                        : "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/csv,.csv"
+                        : field.allowedFileTypes || "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/csv,.csv"
                     }
                     onChange={(event) => {
-                      setFiles((current) => ({
-                        ...current,
-                        [field.id]: Array.from(
-                          event.target.files ?? []
-                        ),
-                      }));
+                      const selectedFiles = Array.from(event.target.files ?? []);
+                      const maximumBytes = (typeof field.maxFileSize === "number" ? Math.max(1, Math.min(10, field.maxFileSize)) : 10) * 1024 * 1024;
+                      const oversizedFile = selectedFiles.find((file) => file.size > maximumBytes);
+                      if (oversizedFile) {
+                        setError(`${field.label}: ${field.maxFileSize || 10} MB maximum file size.`);
+                        event.currentTarget.value = "";
+                        setFiles((current) => ({ ...current, [field.id]: [] }));
+                        return;
+                      }
+                      setError("");
+                      setFiles((current) => ({ ...current, [field.id]: selectedFiles }));
                     }}
                   />
                 )}
@@ -1099,7 +1298,8 @@ export default function PublicForm({
           <p
             role="alert"
             style={{
-              color: "#b42318",
+              color: safeCssValue(look.errorMessageColor, "#b42318"),
+              fontSize: safeCssValue(look.messageFontSize, "14px"),
               margin: "18px 0 0",
             }}
           >
@@ -1107,22 +1307,49 @@ export default function PublicForm({
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={loading || preview}
-          style={{
-            marginTop: 24,
-            border: 0,
-            borderRadius: 7,
-            padding: "12px 20px",
-            background: primaryColor,
-            color: "#fff",
-            fontWeight: 700,
-            cursor: loading ? "wait" : preview ? "not-allowed" : "pointer",
-          }}
-        >
-          {preview ? `${submitButtonText} (preview)` : loading ? "Submitting..." : submitButtonText}
-        </button>
+        <div style={{ width: buttonColumnWidth, maxWidth: "100%", marginLeft: buttonAlignment === "right" || buttonAlignment === "center" ? "auto" : 0, marginRight: buttonAlignment === "center" ? "auto" : 0, display: "flex", justifyContent: stepCount > 1 ? "space-between" : buttonAlignment === "center" ? "center" : buttonAlignment === "right" ? "flex-end" : "flex-start", gap: 10, marginTop: 24 }}>
+          {stepCount > 1 && activeStep > 0 ? (
+            <button
+              type="button"
+              className="public-form-button"
+              disabled={preview || loading}
+              onMouseEnter={() => setButtonHovered(true)}
+              onMouseLeave={() => setButtonHovered(false)}
+              onClick={() => setActiveStep((current) => Math.max(0, current - 1))}
+              style={{ border: `${buttonBorderWidth} ${buttonBorderStyle} ${buttonBorderColor}`, borderRadius: buttonBorderRadius, padding: buttonPadding, background: buttonHovered ? safeCssValue(look.buttonHoverBackground, "#3984e8") : "transparent", color: buttonHovered ? safeCssValue(look.buttonHoverTextColor, "#ffffff") : fieldTextColor, fontFamily: buttonFontFamily, fontSize: buttonFontSize, fontWeight: buttonFontWeight, lineHeight: buttonLineHeight, letterSpacing: buttonLetterSpacing, textTransform: buttonTextTransform as CSSProperties["textTransform"], cursor: preview ? "not-allowed" : "pointer", transition: "background-color 160ms ease, color 160ms ease" }}
+            >{previousButtonText}</button>
+          ) : <span />}
+          {stepCount > 1 && activeStep < stepCount - 1 ? (
+            <button
+              type="button"
+              className="public-form-button"
+              disabled={preview || loading}
+              onMouseEnter={() => setButtonHovered(true)}
+              onMouseLeave={() => setButtonHovered(false)}
+              onClick={() => {
+                if (!validateCurrentStep()) return;
+                setActiveStep((current) => Math.min(stepCount - 1, current + 1));
+              }}
+              style={{ width: buttonWidth === "auto" ? "auto" : buttonWidth, border: `${buttonBorderWidth} ${buttonBorderStyle} ${buttonBorderColor}`, borderRadius: buttonBorderRadius, padding: buttonPadding, background: buttonBackground, color: buttonTextColor, fontFamily: buttonFontFamily, fontSize: buttonFontSize, fontWeight: buttonFontWeight, lineHeight: buttonLineHeight, letterSpacing: buttonLetterSpacing, textTransform: buttonTextTransform as CSSProperties["textTransform"], cursor: preview ? "not-allowed" : "pointer" }}
+            >{nextButtonText}</button>
+          ) : (
+            <button
+              type="submit"
+              id={submitButtonId}
+              disabled={loading || preview}
+              className="public-form-button public-form-submit"
+              onMouseEnter={() => setButtonHovered(true)}
+              onMouseLeave={() => setButtonHovered(false)}
+              style={{
+                width: buttonWidth === "auto" ? "auto" : buttonWidth, border: `${buttonBorderWidth} ${buttonBorderStyle} ${buttonBorderColor}`,
+                borderRadius: buttonBorderRadius, padding: buttonPadding, background: buttonBackground, color: buttonTextColor,
+                fontFamily: buttonFontFamily, fontSize: buttonFontSize, fontWeight: buttonFontWeight, lineHeight: buttonLineHeight, letterSpacing: buttonLetterSpacing, textTransform: buttonTextTransform as CSSProperties["textTransform"], cursor: loading ? "wait" : preview ? "not-allowed" : "pointer",
+              }}
+            >
+              {preview ? `${submitButtonText} (preview)` : loading ? "Submitting..." : submitButtonText}
+            </button>
+          )}
+        </div>
       </form>
     </section>
   );

@@ -522,7 +522,7 @@
 
 .previewMode .nodeToolbar,
 .previewMode .widgetEditButton {
-  display: none !important;
+  display: none;
 }
 
 .previewMode .canvasNodeSelected {
@@ -1233,7 +1233,7 @@
 
 .canvasNode[data-builder-node-type="section"]:hover > .nodeToolbar,
 .canvasNode[data-builder-node-type="section"].canvasNodeSelected > .nodeToolbar {
-  display: flex !important;
+  display: flex;
   visibility: visible;
   opacity: 1;
 }
@@ -1314,13 +1314,13 @@
 .canvasNode[data-builder-node-type="row"] > .nodeToolbar,
 .canvasNode[data-builder-node-type="column"] > .nodeToolbar,
 .canvasNode[data-builder-node-type="grid"] > .nodeToolbar {
-  top: -31px !important;
-  left: 50% !important;
-  z-index: 80 !important;
+  top: -31px;
+  left: 50%;
+  z-index: 80;
   min-width: 0;
   transform: translateX(-50%);
-  visibility: visible !important;
-  opacity: 1 !important;
+  visibility: visible;
+  opacity: 1;
 }
 
 .globalTemplatePreview {
@@ -1423,46 +1423,46 @@
 /* A nested child owns the hover toolbar; its ancestor toolbar stays hidden. */
 .canvasNode:hover:not(:has(.canvasNode:hover)) > .nodeToolbar,
 .canvasNodeSelected > .nodeToolbar {
-  display: flex !important;
-  visibility: visible !important;
-  opacity: 1 !important;
+  display: flex;
+  visibility: visible;
+  opacity: 1;
 }
 
-.canvasNode:has(.canvasNode:hover) > .nodeToolbar,
-.canvasNode:has(.canvasNodeSelected) > .nodeToolbar {
-  display: none !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
+.canvasNode.canvasNode:has(.canvasNode:hover) > .nodeToolbar,
+.canvasNode.canvasNode:has(.canvasNodeSelected) > .nodeToolbar {
+  display: none;
+  visibility: hidden;
+  pointer-events: none;
 }
 
  .canvasNodeSelected .canvasNode > .nodeToolbar,
 .canvasNodeSelected .canvasNode > .widgetEditButton {
-  display: none !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
+  display: none;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .canvasNodeSelected .canvasNode:hover:not(:has(.canvasNode:hover)) > .nodeToolbar {
-  display: flex !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
+  display: flex;
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .canvasNodeSelected .canvasNode:hover:not(:has(.canvasNode:hover)) > .widgetEditButton {
-  display: grid !important;
-  pointer-events: auto !important;
+  display: grid;
+  pointer-events: auto;
 }
 
 .canvasNode:hover:not(:has(.canvasNode:hover)) > .widgetEditButton,
 .canvasNodeSelected > .widgetEditButton {
-  display: grid !important;
+  display: grid;
 }
 
-.canvasNode:has(.canvasNode:hover) > .widgetEditButton,
-.canvasNode:has(.canvasNodeSelected) > .widgetEditButton {
-  display: none !important;
-  pointer-events: none !important;
+.canvasNode.canvasNode:has(.canvasNode:hover) > .widgetEditButton,
+.canvasNode.canvasNode:has(.canvasNodeSelected) > .widgetEditButton {
+  display: none;
+  pointer-events: none;
 }
 
 .canvasNodeSelected {
@@ -1470,7 +1470,7 @@
 }
 
 .canvasNode[data-builder-node-type="section"].canvasNodeSelected {
-  z-index: 45 !important;
+  z-index: 45;
 }
 
 @media (max-width: 700px) {
@@ -1557,3 +1557,10 @@
   .topbarActions button { min-height:31px; padding:0 7px; }
 }
 
+/* Preview mode suppresses every editor affordance through selector specificity. */
+.builder.previewMode .canvasNode.canvasNode.canvasNode > .nodeToolbar,
+.builder.previewMode .canvasNode.canvasNode.canvasNode > .widgetEditButton {
+  display: none;
+  visibility: hidden;
+  pointer-events: none;
+}

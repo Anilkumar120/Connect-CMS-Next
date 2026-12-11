@@ -131,6 +131,12 @@ function AdminLayoutContent({
     /^\/admin\/builder\/(pages|posts)\/[^/]+\/?$/.test(pathname) ||
     /^\/admin\/builder\/custom\/[^/]+\/[^/]+\/?$/.test(pathname);
 
+  // Single and Archive template editors use the same full-screen Builder shell
+  // as Pages, Posts and custom content. The template-list routes keep the
+  // standard Admin sidebar and topbar.
+  const isTemplateBuilder =
+    /^\/admin\/builder\/templates\/(single|archive)\/[^/]+\/?$/.test(pathname);
+
   const isHeaderFooterRoute =
     /^\/admin\/appearance\/(header|footer)-builder\/?$/.test(pathname);
 
@@ -141,7 +147,7 @@ function AdminLayoutContent({
   return (
     <AdminLayoutFrame
       user={user}
-      builderMode={isPageBuilder || isHeaderFooterEditor}
+      builderMode={isPageBuilder || isTemplateBuilder || isHeaderFooterEditor}
     >
       {children}
     </AdminLayoutFrame>

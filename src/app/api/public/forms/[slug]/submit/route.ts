@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
+import { put as putBlob, del as deleteBlob } from "@vercel/blob";
 
 import { prisma } from "@/lib/prisma";
 import { getFormFields } from "@/lib/forms";
@@ -37,6 +38,9 @@ const STRUCTURAL_FIELDS = [
   "divider",
   "section",
   "page-break",
+  "recaptcha",
+  "recaptcha_v3",
+  "honeypot",
 ];
 
 function isAllowedContent(bytes: Buffer): string | null {
@@ -172,10 +176,11 @@ function checkRate(ip: string): boolean {
 function validateValue(
   type: string,
   value: unknown,
-  options: string[] = []
+  options: string[] = [],
+  allowMultiple = false,
 ): boolean {
-  // Multi select
-  if (type === "multi-select") {
+  // Elementor Select can be configured to accept multiple values.
+  if (type === "multi-select" || ((type === "dropdown" || type === "select") && allowMultiple)) {
     return (
       Array.isArray(value) &&
       value.every(
@@ -188,7 +193,7 @@ function validateValue(
 
   // Dropdown and radio
   if (
-    ["dropdown", "radio", "multiple-choice"].includes(type)
+    ["dropdown", "select", "radio", "multiple-choice"].includes(type)
   ) {
     return (
       typeof value === "string" &&
@@ -196,8 +201,16 @@ function validateValue(
     );
   }
 
-  // Checkbox and consent
-  if (["checkbox", "consent"].includes(type)) {
+  // Checkbox with options is a multi-choice group; without options it is a single toggle.
+  if (type === "checkbox") {
+    if (options.length > 0) {
+      return Array.isArray(value) && value.every((item) => typeof item === "string" && options.includes(item));
+    }
+    return typeof value === "boolean";
+  }
+
+  // Acceptance / consent is a required-or-optional boolean checkbox.
+  if (["consent", "acceptance"].includes(type)) {
     return typeof value === "boolean";
   }
 
@@ -242,7 +255,7 @@ function validateValue(
   }
 
   // Telephone
-  if (type === "telephone") {
+  if (type === "telephone" || type === "tel") {
     return /^[+\d().\-\s]{3,32}$/.test(value);
   }
 
@@ -289,8 +302,8 @@ function validateValue(
     );
   }
 
-  // Text, paragraph, name, address, hidden,
-  // city, state, country, postal-code, signature.
+  // Text, textarea/paragraph, name, address, hidden,
+  // city, state, country, postal-code, signature and password.
   return true;
 }
 
@@ -318,6 +331,7 @@ export async function POST(
   }
 
   let writtenDirectory = "";
+  const uploadedBlobUrls: string[] = [];
 
   try {
     const { slug } = await context.params;
@@ -371,6 +385,85 @@ export async function POST(
     }
 
     const body = await request.formData();
+    const formSettings = form.settings && typeof form.settings === "object" && !Array.isArray(form.settings)
+      ? form.settings as Record<string, unknown>
+      : {};
+    const formAdvanced = formSettings.advanced && typeof formSettings.advanced === "object" && !Array.isArray(formSettings.advanced)
+      ? formSettings.advanced as Record<string, unknown>
+      : {};
+
+    const recaptchaV2Field = fields.find((field) => field.type === "recaptcha");
+    const recaptchaV3Field = fields.find((field) => field.type === "recaptcha_v3");
+    const recaptchaV3Required = formAdvanced.recaptchaEnabled === true || Boolean(recaptchaV3Field);
+
+    if (recaptchaV3Required) {
+      const secret = process.env.RECAPTCHA_SECRET_KEY?.trim();
+      const token = body.get("_recaptchaToken");
+      if (!secret || typeof token !== "string" || !token.trim()) {
+        return NextResponse.json(
+          { success: false, message: "Spam protection is not configured correctly. Please contact the site administrator." },
+          { status: 503 },
+        );
+      }
+      try {
+        const verification = await fetch("https://www.google.com/recaptcha/api/siteverify", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ secret, response: token }),
+          signal: AbortSignal.timeout(6000),
+          cache: "no-store",
+        });
+        const result = await verification.json() as { success?: boolean; score?: number; action?: string };
+        const minimumScoreRaw = Number(recaptchaV3Field?.minimumScore ?? formAdvanced.recaptchaMinimumScore ?? 0.5);
+        const minimumScore = Number.isFinite(minimumScoreRaw) ? Math.max(0.1, Math.min(0.9, minimumScoreRaw)) : 0.5;
+        if (!verification.ok || result.success !== true || result.action !== "connect_form_submit" || typeof result.score !== "number" || result.score < minimumScore) {
+          return NextResponse.json(
+            { success: false, message: "Spam protection could not verify this submission. Please try again." },
+            { status: 400 },
+          );
+        }
+      } catch (verificationError) {
+        console.error("reCAPTCHA verification failed:", verificationError);
+        return NextResponse.json(
+          { success: false, message: "Spam protection is temporarily unavailable. Please try again." },
+          { status: 503 },
+        );
+      }
+    }
+
+    // reCAPTCHA v2 checkbox verification. The secret key remains server-side.
+    if (recaptchaV2Field) {
+      const secret = process.env.RECAPTCHA_SECRET_KEY?.trim();
+      const token = body.get("_recaptchaV2Token");
+      if (!secret || typeof token !== "string" || !token.trim()) {
+        return NextResponse.json(
+          { success: false, message: "Please complete the reCAPTCHA check. The verification key is not configured." },
+          { status: 400 },
+        );
+      }
+      try {
+        const verification = await fetch("https://www.google.com/recaptcha/api/siteverify", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ secret, response: token }),
+          signal: AbortSignal.timeout(6000),
+          cache: "no-store",
+        });
+        const result = await verification.json() as { success?: boolean };
+        if (!verification.ok || result.success !== true) {
+          return NextResponse.json(
+            { success: false, message: "reCAPTCHA verification failed. Please try again." },
+            { status: 400 },
+          );
+        }
+      } catch (verificationError) {
+        console.error("reCAPTCHA v2 verification failed:", verificationError);
+        return NextResponse.json(
+          { success: false, message: "Spam protection is temporarily unavailable. Please try again." },
+          { status: 503 },
+        );
+      }
+    }
 
     // Honeypot anti-spam
     if (String(body.get("_website") || "").trim()) {
@@ -453,7 +546,7 @@ export async function POST(
 
       // Files are submitted separately through FormData.
       if (
-        ["file", "image"].includes(field.type) &&
+        ["file", "image", "upload"].includes(field.type) &&
         value !== undefined
       ) {
         return NextResponse.json(
@@ -474,7 +567,7 @@ export async function POST(
 
       if (
         field.required &&
-        !["file", "image"].includes(field.type) &&
+        !["file", "image", "upload"].includes(field.type) &&
         empty
       ) {
         return NextResponse.json(
@@ -488,8 +581,10 @@ export async function POST(
 
       if (
         field.required &&
-        ["checkbox", "consent"].includes(field.type) &&
-        value !== true
+        ["checkbox", "consent", "acceptance"].includes(field.type) &&
+        (field.type === "checkbox" && (field.options ?? []).length > 0
+          ? !Array.isArray(value) || value.length === 0
+          : value !== true)
       ) {
         return NextResponse.json(
           {
@@ -501,13 +596,25 @@ export async function POST(
       }
 
       if (
+        field.type === "number" &&
+        typeof value === "number" &&
+        ((typeof field.min === "number" && value < field.min) || (typeof field.max === "number" && value > field.max))
+      ) {
+        return NextResponse.json(
+          { success: false, message: `${field.label} must be between ${field.min ?? "the minimum"} and ${field.max ?? "the maximum"}.` },
+          { status: 400 },
+        );
+      }
+
+      if (
         value !== undefined &&
         value !== null &&
         value !== "" &&
         !validateValue(
           field.type,
           value,
-          field.options ?? []
+          field.options ?? [],
+          field.multiple === true,
         )
       ) {
         return NextResponse.json(
@@ -537,7 +644,7 @@ export async function POST(
     const acceptedFiles: UploadedFile[] = [];
 
     for (const [key, entry] of body.entries()) {
-      if (key === "data" || key === "_website") {
+      if (key === "data" || key === "_website" || key === "_recaptchaToken" || key === "_recaptchaV2Token") {
         continue;
       }
 
@@ -573,7 +680,7 @@ export async function POST(
 
       if (
         !field ||
-        !["file", "image"].includes(field.type)
+        !["file", "image", "upload"].includes(field.type)
       ) {
         return NextResponse.json(
           {
@@ -584,12 +691,21 @@ export async function POST(
         );
       }
 
-      if (entry.size > MAX_FILE_SIZE) {
+      const configuredMaxFileSize = typeof field.maxFileSize === "number" && Number.isFinite(field.maxFileSize)
+        ? Math.max(1, Math.min(10, field.maxFileSize))
+        : 10;
+      const fieldMaxBytes = Math.min(MAX_FILE_SIZE, configuredMaxFileSize * 1024 * 1024);
+      if (field.multiple !== true && acceptedFiles.some((file) => file.fieldId === field.id)) {
+        return NextResponse.json(
+          { success: false, message: `${field.label} accepts one file only.` },
+          { status: 400 },
+        );
+      }
+      if (entry.size > fieldMaxBytes) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Each file must be 10 MB or smaller.",
+            message: `${field.label} must be ${configuredMaxFileSize} MB or smaller.`,
           },
           { status: 400 }
         );
@@ -611,14 +727,17 @@ export async function POST(
       );
 
       const extension = isAllowedContent(bytes);
+      const allowedExtensions = typeof field.allowedFileTypes === "string"
+        ? field.allowedFileTypes.split(/[;,\s]+/).map((value: string) => value.trim().toLowerCase().replace(/^\./, "")).filter(Boolean)
+        : [];
+      const extensionAllowed = !allowedExtensions.length || Boolean(extension && allowedExtensions.includes(extension));
 
       if (
         !extension ||
+        !extensionAllowed ||
         (
-          field.type === "image" &&
-          !["png", "jpg", "gif", "webp"].includes(
-            extension
-          )
+          ["image"].includes(field.type) &&
+          !["png", "jpg", "gif", "webp"].includes(extension)
         )
       ) {
         return NextResponse.json(
@@ -642,7 +761,7 @@ export async function POST(
     for (const field of dataFields) {
       if (
         field.required &&
-        ["file", "image"].includes(field.type) &&
+        ["file", "image", "upload"].includes(field.type) &&
         !acceptedFiles.some(
           (file) => file.fieldId === field.id
         )
@@ -688,36 +807,70 @@ export async function POST(
       name: string;
       url: string;
       size: number;
+      storage: "blob" | "local";
+      blobUrl?: string;
     }> = [];
 
-    if (acceptedFiles.length > 0) {
-      await mkdir(filesDirectory, {
-        recursive: true,
-      });
+    // Vercel's function filesystem is ephemeral. Store uploads in a private
+    // Vercel Blob when deployed; keep the existing local path for development.
+    const useBlobStorage = process.env.VERCEL === "1";
 
-      writtenDirectory = filesDirectory;
+    if (acceptedFiles.length > 0) {
+      if (useBlobStorage && !process.env.BLOB_READ_WRITE_TOKEN && !process.env.VERCEL_OIDC_TOKEN) {
+        throw new Error("Form file uploads on Vercel require a configured Vercel Blob store (BLOB_READ_WRITE_TOKEN).");
+      }
+      if (!useBlobStorage) {
+        await mkdir(filesDirectory, { recursive: true });
+        writtenDirectory = filesDirectory;
+      }
+
+      const mimeByExtension: Record<string, string> = {
+        png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+        pdf: "application/pdf", csv: "text/csv; charset=utf-8",
+      };
 
       for (const file of acceptedFiles) {
         const name = `${randomUUID()}.${file.extension}`;
-
-        await writeFile(
-          path.join(filesDirectory, name),
-          file.bytes,
-          { flag: "wx" }
-        );
-
-        storedFiles.push({
-          fieldId: file.fieldId,
-          name,
-          url: `/api/public/forms/files/${submissionId}/${name}`,
-          size: file.bytes.length,
-        });
+        const routeUrl = `/api/public/forms/files/${submissionId}/${name}`;
+        if (useBlobStorage) {
+          const blob = await putBlob(`forms/${submissionId}/${name}`, file.bytes, {
+            access: "private",
+            addRandomSuffix: false,
+            contentType: mimeByExtension[file.extension] || "application/octet-stream",
+          });
+          uploadedBlobUrls.push(blob.url);
+          storedFiles.push({
+            fieldId: file.fieldId,
+            name,
+            url: routeUrl,
+            size: file.bytes.length,
+            storage: "blob",
+            blobUrl: blob.url,
+          });
+        } else {
+          await writeFile(path.join(filesDirectory, name), file.bytes, { flag: "wx" });
+          storedFiles.push({
+            fieldId: file.fieldId,
+            name,
+            url: routeUrl,
+            size: file.bytes.length,
+            storage: "local",
+          });
+        }
       }
     }
 
     // Save form values and file information.
+    const persistedValues = { ...values };
+    for (const field of dataFields) {
+      if (field.type === "password" && Object.prototype.hasOwnProperty.call(persistedValues, field.id)) {
+        // Accept password-type fields for form validation, but never persist raw credentials.
+        persistedValues[field.id] = "[not stored for security]";
+      }
+    }
+
     const data = {
-      ...values,
+      ...persistedValues,
       _files: storedFiles,
     };
 
@@ -739,11 +892,15 @@ export async function POST(
         ? (form.settings as Record<string, unknown>)
         : {};
 
+    const formMessages = settings.formMessages && typeof settings.formMessages === "object" && !Array.isArray(settings.formMessages)
+      ? settings.formMessages as Record<string, unknown>
+      : {};
     const successMessage =
-      typeof settings.successMessage === "string" &&
-      settings.successMessage.trim()
-        ? settings.successMessage
-        : "Thank you. Your response has been received.";
+      typeof formMessages.successMessage === "string" && formMessages.successMessage.trim()
+        ? formMessages.successMessage
+        : typeof settings.successMessage === "string" && settings.successMessage.trim()
+          ? settings.successMessage
+          : "Thank you. Your response has been received.";
     let responseMessage = successMessage;
 
     try {
@@ -763,11 +920,18 @@ export async function POST(
         "Your response was received, but its email notification could not be sent. Please contact the site administrator.";
     }
 
+    const redirectUrl = typeof formMessages.redirectUrl === "string" && formMessages.redirectUrl.trim()
+      ? formMessages.redirectUrl.trim()
+      : "";
+    const safeRedirect = redirectUrl && /^(https?:\/\/|\/)/i.test(redirectUrl) && !/^\/\//.test(redirectUrl)
+      ? redirectUrl
+      : "";
     return NextResponse.json(
       {
         success: true,
         message: responseMessage,
         submissionId: submission.id,
+        redirectUrl: safeRedirect,
       },
       { status: 201 }
     );
@@ -778,16 +942,23 @@ export async function POST(
         force: true,
       }).catch(() => undefined);
     }
+    if (uploadedBlobUrls.length) {
+      await deleteBlob(uploadedBlobUrls).catch((cleanupError) => {
+        console.error("Unable to clean up failed form-upload blobs:", cleanupError);
+      });
+    }
 
     console.error("Form submission failed:", error);
 
+    const message = error instanceof Error && error.message.includes("configured Vercel Blob store")
+      ? "File uploads are not configured on this website. Please contact the site administrator."
+      : "We could not save your response. Please try again.";
     return NextResponse.json(
       {
         success: false,
-        message:
-          "We could not save your response. Please try again.",
+        message,
       },
-      { status: 500 }
+      { status: message.startsWith("File uploads") ? 503 : 500 }
     );
   }
 }

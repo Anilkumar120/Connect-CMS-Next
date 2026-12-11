@@ -386,7 +386,8 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       url: "",
       loop: true,
       autoplay: true,
-      renderer: "svg",
+      speed: 1,
+      mode: "forward",
     },
   },
   {
@@ -632,7 +633,6 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     icon: "Image",
     defaultProps: {
       objectFit: "cover",
-      resolution: "full",
     },
   },
   {
@@ -854,6 +854,12 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
       buttonText: "Choose Plan",
       buttonUrl: "#",
       featured: false,
+      cardBackground: "#ffffff",
+      cardBorderColor: "#dbe3ed",
+      titleColor: "#0c2f55",
+      priceColor: "#3984e8",
+      buttonBackground: "#0c2f55",
+      buttonColor: "#ffffff",
     },
   },
   {
@@ -971,69 +977,38 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
 
 ];
 
-const ELEMENTOR_CORE_WIDGET_TYPES = new Set([
-  "section",
-  "container",
-  "inner-section",
-  "heading",
-  "text",
-  "button",
-  "image",
-  "icon",
-  "icon-box",
-  "icon-list",
-  "image-box",
-  "divider",
-  "spacer",
-  "counter",
-  "progress",
-  "rating",
-  "video",
-  "audio",
-  "image-carousel",
-  "image-gallery",
-  "social-icons",
-  "google-maps",
-  "accordion",
-  "tabs",
-  "toggle",
-  "testimonial",
-  "alert",
-  "menu-anchor",
-  "read-more",
-  "shortcode",
+// Keep the palette aligned with the Elementor-style widget library while
+// retaining internal/legacy node types for existing saved documents.
+// These are deliberately not offered as addable widgets:
+// - row / column: internal layout helpers; new layouts use Container / Grid.
+// - sidebar: project-specific nested slot, not the WordPress Sidebar widget.
+// - star-rating: duplicate of the supported Rating widget.
+const BUILDER_INTERNAL_WIDGET_TYPES = new Set([
+  "row",
+  "column",
   "sidebar",
   "star-rating",
-  "html",
-  "form",
-  "login-form",
-  "search-form",
 ]);
 
-// Keep custom definitions available to render saved documents, not in the new-widget palette.
+export const BUILDER_PALETTE_WIDGETS = BUILDER_WIDGETS.filter(
+  (widget) => !BUILDER_INTERNAL_WIDGET_TYPES.has(widget.type),
+);
+
 export const BUILDER_WIDGET_CATEGORIES = Array.from(
-  new Set(
-    BUILDER_WIDGETS.filter((widget) =>
-      ELEMENTOR_CORE_WIDGET_TYPES.has(widget.type),
-    ).map((widget) => widget.category),
-  ),
+  new Set(BUILDER_PALETTE_WIDGETS.map((widget) => widget.category)),
 );
 
 export function getBuilderWidget(
   type: string,
 ): BuilderWidgetDefinition | undefined {
-  return BUILDER_WIDGETS.find(
-    (widget) => widget.type === type,
-  );
+  return BUILDER_WIDGETS.find((widget) => widget.type === type);
 }
 
 export function getBuilderWidgetsByCategory(
   category: string,
 ): BuilderWidgetDefinition[] {
-  return BUILDER_WIDGETS.filter(
-    (widget) =>
-      widget.category === category &&
-      ELEMENTOR_CORE_WIDGET_TYPES.has(widget.type),
+  return BUILDER_PALETTE_WIDGETS.filter(
+    (widget) => widget.category === category,
   );
 }
 
