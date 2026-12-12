@@ -11,6 +11,7 @@ import {
   type CSSProperties,
 } from "react";
 import sanitizeHtml from "sanitize-html";
+import { sanitizeBuilderRichText } from "@/lib/builder/rich-text";
 import Script from "next/script";
 
 import type { FormField } from "@/lib/forms";
@@ -200,6 +201,7 @@ export default function PublicForm({
     ? formSettings.advanced as Record<string, unknown>
     : {};
   const safeSlug = slug.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const safeDescriptionHtml = sanitizeBuilderRichText(description);
   const formId = typeof advanced.htmlId === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(advanced.htmlId) ? advanced.htmlId : undefined;
   const extraClasses = typeof advanced.cssClasses === "string" ? advanced.cssClasses.split(/\s+/).filter((item) => /^[a-zA-Z_][a-zA-Z0-9_-]{0,60}$/.test(item)).join(" ") : "";
   const submitButtonId = typeof advanced.submitButtonId === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(advanced.submitButtonId) ? advanced.submitButtonId : undefined;
@@ -573,15 +575,14 @@ export default function PublicForm({
       {displayTitle ? <h1 style={{ margin: "0 0 8px", fontSize: 30, color: labelColor, fontFamily: labelFontFamily }}>{title}</h1> : null}
 
       {displayDescription && description && (
-        <p
+        <div
           style={{
             margin: "0 0 26px",
             color: fieldTextColor,
             lineHeight: 1.65,
           }}
-        >
-          {description}
-        </p>
+          dangerouslySetInnerHTML={{ __html: safeDescriptionHtml }}
+        />
       )}
 
       {!preview && recaptchaScriptUrl ? (

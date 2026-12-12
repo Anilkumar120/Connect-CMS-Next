@@ -23,7 +23,6 @@ export const adminMenu = [
   { title: "Broadband Subscribers", href: "/admin/broadband-subscribers", icon: ContactRound },
   { title: "Payments", href: "/admin/payments", icon: CreditCard },
   { title: "Users & Roles", href: "/admin/users", icon: Users },
-  { title: "Appearance", href: "/admin/appearance", icon: Palette },
   { section: "SYSTEM" },
   { title: "Database", href: "/admin/database", icon: Database },
   { title: "Settings", href: "/admin/settings", icon: Settings },

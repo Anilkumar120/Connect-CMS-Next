@@ -43,13 +43,12 @@ export async function GET() {
         title: "asc",
       },
       select: {
-        id: true,
-        title: true,
-        slug: true,
-        parentId: true,
-        status: true,
-        status: true,
-      },
+    id: true,
+    title: true,
+    slug: true,
+    parentId: true,
+    status: true,
+   },
     });
 
     const pageMap = new Map(pages.map((page) => [page.id, page]));

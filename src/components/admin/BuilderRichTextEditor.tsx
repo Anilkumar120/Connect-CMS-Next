@@ -7,6 +7,10 @@ import type { Editor as TinyMCEEditor } from "tinymce";
 type Props = {
   value: string;
   onChange: (value: string) => void;
+  height?: number;
+  minHeight?: number;
+  placeholder?: string;
+  enableDynamicContent?: boolean;
 };
 
 const dynamicFields = [
@@ -54,7 +58,7 @@ function insertDynamicTag(
   );
 }
 
-export default function BuilderRichTextEditor({ value, onChange }: Props) {
+export default function BuilderRichTextEditor({ value, onChange, height = 300, minHeight = 220, placeholder, enableDynamicContent = true }: Props) {
   const mounted = useSyncExternalStore(
     () => () => undefined,
     () => true,
@@ -67,8 +71,9 @@ export default function BuilderRichTextEditor({ value, onChange }: Props) {
         rows={8}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        aria-label="Text widget content"
-        style={{ width: "100%", minHeight: 180, boxSizing: "border-box" }}
+        aria-label="Rich text content"
+        placeholder={placeholder}
+        style={{ width: "100%", minHeight, boxSizing: "border-box" }}
       />
     );
   }
@@ -81,8 +86,8 @@ export default function BuilderRichTextEditor({ value, onChange }: Props) {
         value={value}
         onEditorChange={onChange}
         init={{
-          height: 340,
-          min_height: 260,
+          height,
+          min_height: minHeight,
           menubar: "edit view insert format table tools",
           branding: false,
           promotion: false,
@@ -92,8 +97,9 @@ export default function BuilderRichTextEditor({ value, onChange }: Props) {
             "fullscreen", "insertdatetime", "media", "table", "wordcount",
             "help", "nonbreaking", "emoticons",
           ],
+          placeholder,
           toolbar: [
-            "undo redo | blocks | dynamiccontent | fontfamily fontsize | bold italic underline strikethrough | forecolor backcolor",
+            `undo redo | blocks | ${enableDynamicContent ? "dynamiccontent | " : ""}fontfamily fontsize | bold italic underline strikethrough | forecolor backcolor`,
             "alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image media table insertHorizontalRule",
             "removeformat | visualblocks code fullscreen",
           ].join(" | "),
@@ -105,7 +111,7 @@ export default function BuilderRichTextEditor({ value, onChange }: Props) {
               tooltip: "Insert horizontal line",
               onAction: () => editor.insertContent("<hr />"),
             });
-            editor.ui.registry.addMenuButton("dynamiccontent", {
+            if (enableDynamicContent) editor.ui.registry.addMenuButton("dynamiccontent", {
               text: "Dynamic",
               fetch: (callback) => {
                 callback([

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp, Copy, Plus, Save, Trash2 } from "lucide-react";
 import type { FormField } from "@/lib/forms";
 import styles from "./BuilderFormControls.module.css";
+import BuilderRichTextEditor from "@/components/admin/BuilderRichTextEditor";
 
 type FormOption = { id: string; title: string; slug: string; status?: string };
 type GlobalColorOption = { id: string; name: string; value: string };
@@ -675,7 +676,7 @@ export default function BuilderFormControls({
                   <TextField label="Form Slug" value={form.slug} onChange={(value) => setForm((current) => current ? { ...current, slug: value.toLowerCase().replace(/[^a-z0-9-]/g, "-") } : current)} />
                   <label className={`${styles.control} ${styles.fullWidth}`}>
                     <span>Description</span>
-                    <textarea style={{ ...controlStyle, minHeight: 66 }} value={form.description || ""} onChange={(event) => setForm((current) => current ? { ...current, description: event.target.value } : current)} />
+                    <BuilderRichTextEditor value={form.description || ""} onChange={(value) => setForm((current) => current ? { ...current, description: value } : current)} height={220} minHeight={180} enableDynamicContent={false} />
                   </label>
                   <SelectField label="Status" value={form.status || "DRAFT"} onChange={(value) => setForm((current) => current ? { ...current, status: value } : current)} options={[{ label: "Draft", value: "DRAFT" }, { label: "Published", value: "PUBLISHED" }, { label: "Archived", value: "ARCHIVED" }]} />
                 </div>
