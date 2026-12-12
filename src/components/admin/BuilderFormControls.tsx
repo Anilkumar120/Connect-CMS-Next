@@ -7,6 +7,8 @@ import type { FormField } from "@/lib/forms";
 import styles from "./BuilderFormControls.module.css";
 
 type FormOption = { id: string; title: string; slug: string; status?: string };
+type GlobalColorOption = { id: string; name: string; value: string };
+type GlobalFontOption = { id: string; name: string; family: string; weight?: string; size?: string; lineHeight?: string };
 type FormRecord = {
   id: string;
   title: string;
@@ -23,6 +25,8 @@ type Props = {
   forms: FormOption[];
   formsLoaded: boolean;
   formsError: string;
+  globalColors: GlobalColorOption[];
+  globalFonts: GlobalFontOption[];
   activeTab: "content" | "style" | "advanced" | "layout";
   onFormChange: (id: string) => void;
   onPreviewChange: (formId: string, draft: { title: string; description: string; slug: string; fields: FormField[]; settings: unknown; styles: unknown }) => void;
@@ -253,14 +257,78 @@ function SelectField({
   );
 }
 
-function ColorField({ label, value, onChange }: { label: string; value: unknown; onChange: (value: string) => void }) {
+function ColorField({
+  label,
+  value,
+  onChange,
+  globalColors,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (value: string) => void;
+  globalColors: GlobalColorOption[];
+}) {
   const color = String(value || "#ffffff");
+  const tokenId = color.match(/^var\(--builder-color-([a-zA-Z0-9_-]+)\)$/)?.[1] || "";
+  const resolvedColor = globalColors.find((item) => item.id === tokenId)?.value || color;
   return (
-    <label className={styles.colorControl}>
+    <div className={styles.colorControl}>
       <span>{label}</span>
-      <input type="color" value={/^#[\da-f]{6}$/i.test(color) ? color : "#ffffff"} onChange={(event) => onChange(event.target.value)} />
-      <input style={controlStyle} value={color} onChange={(event) => onChange(event.target.value)} />
-    </label>
+      {globalColors.length ? (
+        <select
+          className={styles.tokenSelect}
+          aria-label={`${label} global color`}
+          value={tokenId}
+          onChange={(event) => {
+            const token = globalColors.find((item) => item.id === event.target.value);
+            if (token) onChange(`var(--builder-color-${token.id})`);
+            else if (!event.target.value) onChange("#ffffff");
+          }}
+        >
+          <option value="">Custom color</option>
+          {globalColors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      ) : null}
+      <div className={styles.colorInputs}>
+        <input type="color" value={/^#[\da-f]{6}$/i.test(resolvedColor) ? resolvedColor : "#ffffff"} onChange={(event) => onChange(event.target.value)} />
+        <input style={controlStyle} value={color} onChange={(event) => onChange(event.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+function FontField({
+  label,
+  value,
+  onChange,
+  globalFonts,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (value: string) => void;
+  globalFonts: GlobalFontOption[];
+}) {
+  const family = String(value || "inherit");
+  const tokenId = family.match(/^var\(--builder-font-([a-zA-Z0-9_-]+)\)$/)?.[1] || "";
+  return (
+    <div className={styles.fontControl}>
+      <label className={styles.control}>
+        <span>{label}</span>
+        <input style={controlStyle} value={family} onChange={(event) => onChange(event.target.value)} />
+      </label>
+      {globalFonts.length ? (
+        <label className={styles.control}>
+          <span>Global Font</span>
+          <select style={controlStyle} value={tokenId} onChange={(event) => {
+            const token = globalFonts.find((item) => item.id === event.target.value);
+            onChange(token ? `var(--builder-font-${token.id})` : "inherit");
+          }}>
+            <option value="">Custom / Inherit</option>
+            {globalFonts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      ) : null}
+    </div>
   );
 }
 
@@ -269,6 +337,8 @@ export default function BuilderFormControls({
   forms,
   formsLoaded,
   formsError,
+  globalColors,
+  globalFonts,
   activeTab,
   onFormChange,
   onPreviewChange,
@@ -770,20 +840,20 @@ export default function BuilderFormControls({
           ) : activeTab === "style" ? (
             <div className={styles.styleGroups}>
               <div className={styles.settingsSection}><strong>Form Container</strong><div className={styles.controlGrid}>
-                <ColorField label="Background (use transparent for none)" value={formStyles.formBackground} onChange={(value) => patchStyle("formBackground", value)} />
+                <ColorField label="Background (use transparent for none)" value={formStyles.formBackground} onChange={(value) => patchStyle("formBackground", value)} globalColors={globalColors} />
                 <TextField label="Form Max Width" value={formStyles.formMaxWidth} onChange={(value) => patchStyle("formMaxWidth", value)} />
                 <TextField label="Padding" value={formStyles.formPadding} onChange={(value) => patchStyle("formPadding", value)} />
                 <SelectField label="Border Type" value={formStyles.formBorderStyle} onChange={(value) => patchStyle("formBorderStyle", value)} options={["none", "solid", "dashed", "dotted", "double"].map((value) => ({ label: value, value }))} />
                 <TextField label="Border Width" value={formStyles.formBorderWidth} onChange={(value) => patchStyle("formBorderWidth", value)} />
-                <ColorField label="Border Color" value={formStyles.formBorderColor} onChange={(value) => patchStyle("formBorderColor", value)} />
+                <ColorField label="Border Color" value={formStyles.formBorderColor} onChange={(value) => patchStyle("formBorderColor", value)} globalColors={globalColors} />
                 <TextField label="Border Radius" value={formStyles.formBorderRadius} onChange={(value) => patchStyle("formBorderRadius", value)} />
                 <TextField label="Box Shadow" value={formStyles.formBoxShadow} onChange={(value) => patchStyle("formBoxShadow", value)} />
                 <TextField label="Columns Gap" value={formStyles.columnsGap} onChange={(value) => patchStyle("columnsGap", value)} />
                 <TextField label="Rows Gap" value={formStyles.rowsGap} onChange={(value) => patchStyle("rowsGap", value)} />
               </div></div>
               <div className={styles.settingsSection}><strong>Label Typography</strong><div className={styles.controlGrid}>
-                <ColorField label="Text Color" value={formStyles.labelColor} onChange={(value) => patchStyle("labelColor", value)} />
-                <TextField label="Font Family" value={formStyles.labelFontFamily} onChange={(value) => patchStyle("labelFontFamily", value)} />
+                <ColorField label="Text Color" value={formStyles.labelColor} onChange={(value) => patchStyle("labelColor", value)} globalColors={globalColors} />
+                <FontField label="Font Family" value={formStyles.labelFontFamily} onChange={(value) => patchStyle("labelFontFamily", value)} globalFonts={globalFonts} />
                 <TextField label="Font Size" value={formStyles.labelFontSize} onChange={(value) => patchStyle("labelFontSize", value)} />
                 <TextField label="Font Weight" value={formStyles.labelFontWeight} onChange={(value) => patchStyle("labelFontWeight", value)} />
                 <TextField label="Line Height" value={formStyles.labelLineHeight} onChange={(value) => patchStyle("labelLineHeight", value)} />
@@ -792,44 +862,44 @@ export default function BuilderFormControls({
                 <TextField label="Label Spacing" value={formStyles.labelSpacing} onChange={(value) => patchStyle("labelSpacing", value)} />
               </div></div>
               <div className={styles.settingsSection}><strong>Input Fields</strong><div className={styles.controlGrid}>
-                <ColorField label="Text Color" value={formStyles.fieldTextColor} onChange={(value) => patchStyle("fieldTextColor", value)} />
-                <ColorField label="Placeholder Color" value={formStyles.fieldPlaceholderColor} onChange={(value) => patchStyle("fieldPlaceholderColor", value)} />
-                <ColorField label="Background" value={formStyles.fieldBackground} onChange={(value) => patchStyle("fieldBackground", value)} />
+                <ColorField label="Text Color" value={formStyles.fieldTextColor} onChange={(value) => patchStyle("fieldTextColor", value)} globalColors={globalColors} />
+                <ColorField label="Placeholder Color" value={formStyles.fieldPlaceholderColor} onChange={(value) => patchStyle("fieldPlaceholderColor", value)} globalColors={globalColors} />
+                <ColorField label="Background" value={formStyles.fieldBackground} onChange={(value) => patchStyle("fieldBackground", value)} globalColors={globalColors} />
                 <SelectField label="Border Type" value={formStyles.fieldBorderStyle} onChange={(value) => patchStyle("fieldBorderStyle", value)} options={["none", "solid", "dashed", "dotted", "double"].map((value) => ({ label: value, value }))} />
                 <TextField label="Border Width" value={formStyles.fieldBorderWidth} onChange={(value) => patchStyle("fieldBorderWidth", value)} />
-                <ColorField label="Border Color" value={formStyles.fieldBorderColor} onChange={(value) => patchStyle("fieldBorderColor", value)} />
+                <ColorField label="Border Color" value={formStyles.fieldBorderColor} onChange={(value) => patchStyle("fieldBorderColor", value)} globalColors={globalColors} />
                 <TextField label="Border Radius" value={formStyles.fieldBorderRadius} onChange={(value) => patchStyle("fieldBorderRadius", value)} />
                 <TextField label="Padding" value={formStyles.fieldPadding} onChange={(value) => patchStyle("fieldPadding", value)} />
-                <ColorField label="Focus Border Color" value={formStyles.fieldFocusColor} onChange={(value) => patchStyle("fieldFocusColor", value)} />
-                <TextField label="Font Family" value={formStyles.fieldFontFamily} onChange={(value) => patchStyle("fieldFontFamily", value)} />
+                <ColorField label="Focus Border Color" value={formStyles.fieldFocusColor} onChange={(value) => patchStyle("fieldFocusColor", value)} globalColors={globalColors} />
+                <FontField label="Font Family" value={formStyles.fieldFontFamily} onChange={(value) => patchStyle("fieldFontFamily", value)} globalFonts={globalFonts} />
                 <TextField label="Font Size" value={formStyles.fieldFontSize} onChange={(value) => patchStyle("fieldFontSize", value)} />
                 <TextField label="Line Height" value={formStyles.fieldLineHeight} onChange={(value) => patchStyle("fieldLineHeight", value)} />
                 <TextField label="Letter Spacing" value={formStyles.fieldLetterSpacing} onChange={(value) => patchStyle("fieldLetterSpacing", value)} />
               </div></div>
               <div className={styles.settingsSection}><strong>HTML Field</strong><div className={styles.controlGrid}>
-                <ColorField label="Text Color" value={formStyles.htmlColor} onChange={(value) => patchStyle("htmlColor", value)} />
-                <TextField label="Font Family" value={formStyles.htmlFontFamily} onChange={(value) => patchStyle("htmlFontFamily", value)} />
+                <ColorField label="Text Color" value={formStyles.htmlColor} onChange={(value) => patchStyle("htmlColor", value)} globalColors={globalColors} />
+                <FontField label="Font Family" value={formStyles.htmlFontFamily} onChange={(value) => patchStyle("htmlFontFamily", value)} globalFonts={globalFonts} />
                 <TextField label="Font Size" value={formStyles.htmlFontSize} onChange={(value) => patchStyle("htmlFontSize", value)} />
                 <TextField label="Line Height" value={formStyles.htmlLineHeight} onChange={(value) => patchStyle("htmlLineHeight", value)} />
                 <TextField label="Spacing" value={formStyles.htmlSpacing} onChange={(value) => patchStyle("htmlSpacing", value)} />
               </div></div>
               <div className={styles.settingsSection}><strong>Steps</strong><div className={styles.controlGrid}>
-                <ColorField label="Text Color" value={formStyles.stepColor} onChange={(value) => patchStyle("stepColor", value)} />
-                <ColorField label="Active Color" value={formStyles.stepActiveColor} onChange={(value) => patchStyle("stepActiveColor", value)} />
-                <ColorField label="Progress Background" value={formStyles.stepProgressBackground} onChange={(value) => patchStyle("stepProgressBackground", value)} />
+                <ColorField label="Text Color" value={formStyles.stepColor} onChange={(value) => patchStyle("stepColor", value)} globalColors={globalColors} />
+                <ColorField label="Active Color" value={formStyles.stepActiveColor} onChange={(value) => patchStyle("stepActiveColor", value)} globalColors={globalColors} />
+                <ColorField label="Progress Background" value={formStyles.stepProgressBackground} onChange={(value) => patchStyle("stepProgressBackground", value)} globalColors={globalColors} />
                 <TextField label="Progress Height" value={formStyles.stepProgressHeight} onChange={(value) => patchStyle("stepProgressHeight", value)} />
               </div></div>
               <div className={styles.settingsSection}><strong>Submit Button</strong><div className={styles.controlGrid}>
-                <ColorField label="Text Color" value={formStyles.buttonTextColor} onChange={(value) => patchStyle("buttonTextColor", value)} />
-                <ColorField label="Background" value={formStyles.buttonBackground} onChange={(value) => patchStyle("buttonBackground", value)} />
-                <ColorField label="Hover Text Color" value={formStyles.buttonHoverTextColor} onChange={(value) => patchStyle("buttonHoverTextColor", value)} />
-                <ColorField label="Hover Background" value={formStyles.buttonHoverBackground} onChange={(value) => patchStyle("buttonHoverBackground", value)} />
+                <ColorField label="Text Color" value={formStyles.buttonTextColor} onChange={(value) => patchStyle("buttonTextColor", value)} globalColors={globalColors} />
+                <ColorField label="Background" value={formStyles.buttonBackground} onChange={(value) => patchStyle("buttonBackground", value)} globalColors={globalColors} />
+                <ColorField label="Hover Text Color" value={formStyles.buttonHoverTextColor} onChange={(value) => patchStyle("buttonHoverTextColor", value)} globalColors={globalColors} />
+                <ColorField label="Hover Background" value={formStyles.buttonHoverBackground} onChange={(value) => patchStyle("buttonHoverBackground", value)} globalColors={globalColors} />
                 <SelectField label="Border Type" value={formStyles.buttonBorderStyle} onChange={(value) => patchStyle("buttonBorderStyle", value)} options={["none", "solid", "dashed", "dotted", "double"].map((value) => ({ label: value, value }))} />
                 <TextField label="Border Width" value={formStyles.buttonBorderWidth} onChange={(value) => patchStyle("buttonBorderWidth", value)} />
-                <ColorField label="Border Color" value={formStyles.buttonBorderColor} onChange={(value) => patchStyle("buttonBorderColor", value)} />
+                <ColorField label="Border Color" value={formStyles.buttonBorderColor} onChange={(value) => patchStyle("buttonBorderColor", value)} globalColors={globalColors} />
                 <TextField label="Border Radius" value={formStyles.buttonBorderRadius} onChange={(value) => patchStyle("buttonBorderRadius", value)} />
                 <TextField label="Padding" value={formStyles.buttonPadding} onChange={(value) => patchStyle("buttonPadding", value)} />
-                <TextField label="Font Family" value={formStyles.buttonFontFamily} onChange={(value) => patchStyle("buttonFontFamily", value)} />
+                <FontField label="Font Family" value={formStyles.buttonFontFamily} onChange={(value) => patchStyle("buttonFontFamily", value)} globalFonts={globalFonts} />
                 <TextField label="Font Size" value={formStyles.buttonFontSize} onChange={(value) => patchStyle("buttonFontSize", value)} />
                 <SelectField label="Font Weight" value={formStyles.buttonFontWeight} onChange={(value) => patchStyle("buttonFontWeight", value)} options={["400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} />
                 <TextField label="Line Height" value={formStyles.buttonLineHeight} onChange={(value) => patchStyle("buttonLineHeight", value)} />
@@ -838,8 +908,8 @@ export default function BuilderFormControls({
                 <p className={`${styles.muted} ${styles.fullWidth}`}>Button size, column width and alignment are configured in Content → Buttons. Use this panel for typography, colors, border and hover design.</p>
               </div></div>
               <div className={styles.settingsSection}><strong>Messages</strong><div className={styles.controlGrid}>
-                <ColorField label="Success Color" value={formStyles.successMessageColor} onChange={(value) => patchStyle("successMessageColor", value)} />
-                <ColorField label="Error Color" value={formStyles.errorMessageColor} onChange={(value) => patchStyle("errorMessageColor", value)} />
+                <ColorField label="Success Color" value={formStyles.successMessageColor} onChange={(value) => patchStyle("successMessageColor", value)} globalColors={globalColors} />
+                <ColorField label="Error Color" value={formStyles.errorMessageColor} onChange={(value) => patchStyle("errorMessageColor", value)} globalColors={globalColors} />
                 <TextField label="Font Size" value={formStyles.messageFontSize} onChange={(value) => patchStyle("messageFontSize", value)} />
               </div></div>
             </div>

@@ -34,6 +34,7 @@ import PublicBuilderAlert from "./PublicBuilderAlert";
 import BuilderDivider from "./BuilderDivider";
 import PublicBuilderImageGallery from "./PublicBuilderImageGallery";
 import BuilderVideoPlayer from "./BuilderVideoPlayer";
+import BuilderLottiePlayer from "./BuilderLottiePlayer";
 import BuilderDynamicLink from "./BuilderDynamicLink";
 import BannerSlider, { type BannerSliderSlide } from "./BannerSlider";
 import { themeIcons } from "./theme-icons";
@@ -1636,7 +1637,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       </ul>
     );
   }  if (node.type === "image-box") {
-    const src = imageUrl(props.image);
+    const src = imageUrl(props.image || props.src);
     const position = stringProp("imagePosition", "top");
     const img = src ? (
       <img
@@ -2062,7 +2063,8 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
 
   if (node.type === "price-table") {
     const features = Array.isArray(props.features) ? props.features : [];
-    return <section key={node.id} {...common} style={{ ...style, border: `1px solid ${styleProp("cardBorderColor", stringProp("cardBorderColor", "#dbe3ed"))}`, borderRadius: "10px", padding: 22, background: styleProp("cardBackground", stringProp("cardBackground", "#ffffff")), textAlign: "center" }}><h3 style={{ color: styleProp("titleColor", stringProp("titleColor", "#0c2f55")) }}>{stringProp("title", "Plan")}</h3><strong style={{ color: styleProp("priceColor", stringProp("priceColor", "#3984e8")), fontSize: 30 }}>{stringProp("currency", "₹")}{stringProp("price", "0")}</strong><span> / {stringProp("period", "month")}</span><ul style={{ textAlign: "left" }}>{features.map((feature, index) => <li key={index}>{String(feature)}</li>)}</ul><a href={link(props.buttonUrl)} style={{ display: "inline-block", padding: "10px 16px", borderRadius: 6, textDecoration: "none", background: styleProp("buttonBackground", stringProp("buttonBackground", "#0c2f55")), color: styleProp("buttonColor", stringProp("buttonColor", "#ffffff")) }}>{stringProp("buttonText", "Choose Plan")}</a></section>;
+    const featured = Boolean(props.featured);
+    return <section key={node.id} {...common} style={{ ...style, border: featured ? "2px solid #3984e8" : `1px solid ${styleProp("cardBorderColor", stringProp("cardBorderColor", "#dbe3ed"))}`, borderRadius: "10px", padding: 22, background: styleProp("cardBackground", stringProp("cardBackground", "#ffffff")), textAlign: "center" }}>{featured ? <span style={{ display: "inline-block", marginBottom: 10, padding: "4px 10px", borderRadius: 999, background: "#3984e8", color: "#ffffff", fontSize: 11, fontWeight: 700 }}>Featured</span> : null}<h3 style={{ color: styleProp("titleColor", stringProp("titleColor", "#0c2f55")) }}>{stringProp("title", "Plan")}</h3><strong style={{ color: styleProp("priceColor", stringProp("priceColor", "#3984e8")), fontSize: 30 }}>{stringProp("currency", "₹")}{stringProp("price", "0")}</strong><span> / {stringProp("period", "month")}</span><ul style={{ textAlign: "left" }}>{features.map((feature, index) => <li key={index}>{String(feature)}</li>)}</ul><a href={link(props.buttonUrl)} style={{ display: "inline-block", padding: "10px 16px", borderRadius: 6, textDecoration: "none", background: styleProp("buttonBackground", stringProp("buttonBackground", "#0c2f55")), color: styleProp("buttonColor", stringProp("buttonColor", "#ffffff")) }}>{stringProp("buttonText", "Choose Plan")}</a></section>;
   }
   if (node.type === "price-list") {
     const items = Array.isArray(props.items) ? props.items : [];
@@ -2163,7 +2165,8 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   }
   if (node.type === "google-maps") {
     const address = encodeURIComponent(stringProp("address"));
-    return address ? <iframe key={node.id} {...common} title="Map" loading="lazy" src={`https://www.google.com/maps?q=${address}&output=embed`} style={{ ...style, width: style.width || "100%", height: style.height || stringProp("height", "350px"), border: 0 }} /> : null;
+    const zoom = Math.max(1, Math.min(21, Math.floor(Number(props.zoom) || 14)));
+    return address ? <iframe key={node.id} {...common} title="Google Maps" loading="lazy" src={`https://www.google.com/maps?q=${address}&z=${zoom}&output=embed`} style={{ ...style, width: style.width || "100%", height: style.height || stringProp("height", "350px"), border: 0 }} /> : null;
   }
   if (node.type === "login-form") return <div key={node.id} {...common}><PublicBuilderLoginForm usernameLabel={stringProp("usernameLabel", "Username or Email")} passwordLabel={stringProp("passwordLabel", "Password")} submitText={stringProp("submitText", "Log In")} rememberMe={props.rememberMe !== false} style={{ width: "100%", minWidth: 0 }} /></div>;
   if (node.type === "form") {
@@ -2206,7 +2209,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     return <div key={node.id} {...common} dangerouslySetInnerHTML={{ __html: html }} />;
   }
   if (node.type === "lottie") {
-    return <div key={node.id} {...common}>Lottie preview: {stringProp("url", "Select Lottie JSON")}</div>;
+    return <div key={node.id} {...common} style={{ ...style, width: style.width || "100%", minWidth: 0 }}><BuilderLottiePlayer src={stringProp("url")} autoplay={props.autoplay !== false} loop={props.loop !== false} speed={Number(props.speed ?? 1)} mode={stringProp("mode", "forward") as "forward" | "reverse" | "bounce"} style={{ width: "100%", height: stringProp("height", "240px") }} /></div>;
   }
   if (node.type === "shortcode") {
     return <div key={node.id} {...common}><PublicShortcodeWidget code={stringProp("shortcode")} /></div>;

@@ -94,6 +94,7 @@ import PublicThemeRenderer from "@/components/public/PublicThemeRenderer";
 import PublicShortcodeWidget from "@/components/public/PublicShortcodeWidget";
 import BuilderDivider from "@/components/public/BuilderDivider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
+import BuilderLottiePlayer from "@/components/public/BuilderLottiePlayer";
 import BuilderBackgroundVideo from "@/components/public/BuilderBackgroundVideo";
 import BuilderBackgroundSlideshow from "@/components/public/BuilderBackgroundSlideshow";
 import { themeIcons, themeIconLabels } from "@/components/public/theme-icons";
@@ -112,6 +113,9 @@ import {
 
 import styles from "./UniversalBuilder.module.css";
 import BuilderStructurePicker, { type BuilderStructureSelection } from "./BuilderStructurePicker";
+import BuilderFormControls from "./BuilderFormControls";
+
+import type { FormField } from "@/lib/forms";
 
 import type {
   BuilderDevice,
@@ -179,10 +183,27 @@ type Props = {
   target: BuilderTarget;
 };
 
+type BuilderPageOption = {
+  id: string;
+  title: string;
+  slug: string;
+  status?: string;
+};
+
 type BuilderFormOption = {
   id: string;
   title: string;
   slug: string;
+  status?: string;
+};
+
+type BuilderFormPreviewDraft = {
+  title: string;
+  description: string;
+  slug: string;
+  fields: FormField[];
+  settings: unknown;
+  styles: unknown;
 };
 
 const BuilderGlobalColorsContext = createContext<BuilderGlobalStyles["colors"]>([]);
@@ -2607,9 +2628,11 @@ function ControlGroup({
 function PreviewNode({
   node,
   device,
+  builderFormPreview,
 }: {
   node: BuilderNode;
   device: BuilderDevice;
+  builderFormPreview?: { formId: string; draft: BuilderFormPreviewDraft } | null;
 }) {
   const [activeTab, setActiveTab] = useState(0);
   const [hoveredTab, setHoveredTab] = useState<number | null>(null);
@@ -3282,7 +3305,7 @@ function PreviewNode({
     const position = String(props.imagePosition || "top");
     const imageAlignment = String(props.imageAlignment || "center");
     const contentAlignment = String(props.contentAlignment || "center");
-    const imageSrc = safeMediaUrl(String(props.image || ""));
+    const imageSrc = safeMediaUrl(String(props.image || props.src || ""));
     const imageBoxImageStyle = resolvedStyles.imageBoxImage || {};
     const imageBoxImageBorder = hovered
       ? { ...(imageBoxImageStyle.border || {}), ...(imageBoxImageStyle.hoverBorder || {}) }
@@ -3889,11 +3912,17 @@ function PreviewNode({
         );
       }
 
+      const previewDraft = builderFormPreview?.formId === formId
+        ? builderFormPreview.draft
+        : undefined;
+
       return (
         <div {...commonProps}>
           <PublicShortcodeWidget
-            code={`[connect_form id="${formId}"]`}
+            key={`${node.id}:${formId}`}
+            formId={formId}
             preview
+            previewData={previewDraft}
           />
         </div>
       );
@@ -4094,18 +4123,20 @@ function PreviewNode({
 
   if (node.type === "price-table") {
     const features = Array.isArray(props.features) ? props.features : [];
+    const featured = Boolean(props.featured);
 
     return (
       <div
         {...commonProps}
         style={{
-          border: "1px solid #e2e8f0",
+          border: featured ? "2px solid #3984e8" : "1px solid #e2e8f0",
           borderRadius: 9,
           padding: 20,
           textAlign: "center",
           ...inlineStyle,
         }}
       >
+        {featured ? <span style={{ display: "inline-block", marginBottom: 10, padding: "4px 10px", borderRadius: 999, background: "#3984e8", color: "#ffffff", fontSize: 11, fontWeight: 700 }}>Featured</span> : null}
         <h3>{String(props.title || "Plan")}</h3>
         <strong style={{ fontSize: 30 }}>
           {String(props.currency || "â‚¹")}
@@ -4590,17 +4621,32 @@ function PreviewNode({
   }
 
   if (node.type === "google-maps") {
-    return (
-      <div {...commonProps} className={styles.previewPlaceholder}>
-        Map preview: {String(props.address || "Set a map address")}
-      </div>
+    const address = String(props.address || "").trim();
+    const zoom = Math.max(1, Math.min(21, Math.floor(Number(props.zoom) || 14)));
+    return address ? (
+      <iframe
+        {...commonProps}
+        title="Google Maps preview"
+        loading="lazy"
+        src={`https://www.google.com/maps?q=${encodeURIComponent(address)}&z=${zoom}&output=embed`}
+        style={{ ...inlineStyle, width: inlineStyle.width || "100%", height: cssLength(props.height, "350px"), border: 0 }}
+      />
+    ) : (
+      <div {...commonProps} className={styles.previewPlaceholder}>Add a map address in Content.</div>
     );
   }
 
   if (node.type === "lottie") {
     return (
-      <div className={styles.previewPlaceholder}>
-        Lottie preview: {String(props.url || "Select Lottie JSON")}
+      <div {...commonProps} style={{ ...inlineStyle, width: inlineStyle.width || "100%", minWidth: 0 }}>
+        <BuilderLottiePlayer
+          src={String(props.url || "")}
+          autoplay={props.autoplay !== false}
+          loop={props.loop !== false}
+          speed={Number(props.speed ?? 1)}
+          mode={String(props.mode || "forward") as "forward" | "reverse" | "bounce"}
+          style={{ width: "100%", height: cssLength(props.height, "240px") }}
+        />
       </div>
     );
   }
@@ -4714,6 +4760,7 @@ function SortableCanvasNode({
   node,
   selectedId,
   device,
+  builderFormPreview,
   parentNode,
   onSelect,
   onContextMenu,
@@ -4723,6 +4770,7 @@ function SortableCanvasNode({
   node: BuilderNode;
   selectedId: string | null;
   device: BuilderDevice;
+  builderFormPreview?: { formId: string; draft: BuilderFormPreviewDraft } | null;
   parentNode?: BuilderNode | null;
   onSelect: (id: string) => void;
   onContextMenu: (id: string, x: number, y: number) => void;
@@ -4931,6 +4979,7 @@ function SortableCanvasNode({
                       node={child}
                       selectedId={selectedId}
                       device={device}
+                      builderFormPreview={builderFormPreview}
                       parentNode={node}
                       onSelect={onSelect}
                       onContextMenu={onContextMenu}
@@ -4947,7 +4996,11 @@ function SortableCanvasNode({
         </div>
       ) : (
         <div className={styles.nodePreview}>
-          <PreviewNode node={node} device={device} />
+          <PreviewNode
+            node={node}
+            device={device}
+            builderFormPreview={builderFormPreview}
+          />
         </div>
       )}
     </div>
@@ -5182,6 +5235,26 @@ export default function UniversalBuilder({ target }: Props) {
   const [title, setTitle] = useState(
     target.title || `${KIND_LABELS[target.kind]} Builder`,
   );
+  const [builderPages, setBuilderPages] = useState<BuilderPageOption[]>([]);
+
+  useEffect(() => {
+    if (target.kind !== "page") return;
+    let cancelled = false;
+    const loadBuilderPages = async () => {
+      try {
+        const response = await fetch("/api/admin/pages", { cache: "no-store", credentials: "same-origin" });
+        const result = (await response.json()) as { success?: boolean; pages?: BuilderPageOption[] };
+        if (!response.ok || !result.success || !Array.isArray(result.pages)) {
+          throw new Error("Unable to load pages for the Builder switcher.");
+        }
+        if (!cancelled) setBuilderPages(result.pages);
+      } catch (error) {
+        if (!cancelled) console.error("Builder page switcher load failed:", error);
+      }
+    };
+    void loadBuilderPages();
+    return () => { cancelled = true; };
+  }, [target.kind]);
 
   const [status, setStatus] = useState<"DRAFT" | "PUBLISHED" | "ARCHIVED">(
     "DRAFT",
@@ -5278,6 +5351,11 @@ export default function UniversalBuilder({ target }: Props) {
   const [builderForms, setBuilderForms] = useState<BuilderFormOption[]>([]);
   const [builderFormsLoaded, setBuilderFormsLoaded] = useState(false);
   const [builderFormsError, setBuilderFormsError] = useState("");
+  const [builderFormsRefreshKey, setBuilderFormsRefreshKey] = useState(0);
+  const [builderFormPreview, setBuilderFormPreview] = useState<{
+    formId: string;
+    draft: BuilderFormPreviewDraft;
+  } | null>(null);
 
   const menuRequestId = useRef(0);
 
@@ -5347,13 +5425,18 @@ export default function UniversalBuilder({ target }: Props) {
             typeof form.id !== "string" ||
             typeof form.title !== "string" ||
             typeof form.slug !== "string" ||
-            form.status !== "PUBLISHED" ||
+            form.status === "ARCHIVED" ||
             (form.deletedAt !== null && form.deletedAt !== undefined)
           ) {
             return [];
           }
 
-          return [{ id: form.id, title: form.title, slug: form.slug }];
+          return [{
+            id: form.id,
+            title: form.title,
+            slug: form.slug,
+            status: typeof form.status === "string" ? form.status : "DRAFT",
+          }];
         });
 
         if (active) setBuilderForms(forms);
@@ -5374,7 +5457,11 @@ export default function UniversalBuilder({ target }: Props) {
     return () => {
       active = false;
     };
-  }, [selectedNode?.type]);
+  }, [selectedNode?.type, builderFormsRefreshKey]);
+
+  const updateBuilderFormPreview = useCallback((formId: string, draft: BuilderFormPreviewDraft) => {
+    setBuilderFormPreview({ formId, draft });
+  }, []);
 
   const isLayoutNode = Boolean(
     selectedNode && LAYOUT_TYPES.has(selectedNode.type),
@@ -8202,18 +8289,7 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(node.props.caption || "")}
                 onChange={(value) => updateProps("caption", value)}
               />
-
-              <SelectControl
-                label="Image Resolution"
-                value={String(node.props.resolution || "full")}
-                options={["thumbnail", "medium", "large", "full"].map((value) => ({
-                  label: value[0].toUpperCase() + value.slice(1),
-                  value,
-                }))}
-                onChange={(value) => updateProps("resolution", value)}
-              />
-
-              <TextControl
+<TextControl
                 label="Image Link"
                 value={String(node.props.link || "")}
                 onChange={(value) => updateProps("link", value)}
@@ -8364,13 +8440,17 @@ export default function UniversalBuilder({ target }: Props) {
 
           {node.type === "lottie" && (
             <>
-              <TextControl label="Lottie JSON URL" value={String(node.props.url || "")} onChange={(value) => updateProps("url", value)} />
+              <TextControl label="Lottie JSON / .lottie URL" value={String(node.props.url || "")} onChange={(value) => updateProps("url", value)} placeholder="https://example.com/animation.json" />
               <Field label="Loop Animation"><input type="checkbox" checked={node.props.loop !== false} onChange={(event) => updateProps("loop", event.target.checked)} /></Field>
               <Field label="Autoplay"><input type="checkbox" checked={node.props.autoplay !== false} onChange={(event) => updateProps("autoplay", event.target.checked)} /></Field>
-              <SelectControl label="Renderer" value={String(node.props.renderer || "svg")} options={["svg", "canvas", "html"].map((value) => ({ label: value.toUpperCase(), value }))} onChange={(value) => updateProps("renderer", value)} />
-              <p style={{ color: "#64748b", fontSize: 12 }}>The URL must point to a Lottie JSON animation file.</p>
+              <TextControl label="Playback Speed (0.1–4)" type="number" value={String(node.props.speed ?? 1)} onChange={(value) => updateProps("speed", Math.max(0.1, Math.min(4, Number(value) || 1)))} />
+              <SelectControl label="Playback Mode" value={String(node.props.mode || "forward")} options={[{ label: "Forward", value: "forward" }, { label: "Reverse", value: "reverse" }, { label: "Bounce", value: "bounce" }]} onChange={(value) => updateProps("mode", value)} />
+              <UnitControl label="Height" value={String(node.props.height || "240px")} onChange={(value) => updateProps("height", value)} />
+              <p style={{ color: "#64748b", fontSize: 12 }}>Use a valid HTTPS or site-relative .json / .lottie animation URL.</p>
             </>
-          )}          {node.type === "site-title" && (
+          )}
+
+          {node.type === "site-title" && (
             <>
               <TextControl
                 label="Site Title"
@@ -8473,6 +8553,76 @@ export default function UniversalBuilder({ target }: Props) {
 
           {node.type === "image-box" && (
             <>
+              
+              {(node.props.image || node.props.src) ? (
+                <img
+                  src={safeMediaUrl(String(node.props.image || node.props.src))}
+                  alt={String(node.props.alt || "")}
+                  style={{
+                    display: "block",
+                    width: "100%",
+                    maxHeight: 160,
+                    objectFit: "contain",
+                    marginBottom: 10,
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 6,
+                    background: "#f8fafc",
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    display: "grid",
+                    placeItems: "center",
+                    minHeight: 104,
+                    marginBottom: 10,
+                    border: "1px dashed #cbd5e1",
+                    borderRadius: 6,
+                    background: "#f8fafc",
+                    color: "#64748b",
+                    fontSize: 12,
+                  }}
+                >
+                  <span><ImageIcon size={20} /> Select an Image</span>
+                </div>
+              )}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+                <button
+                  type="button"
+                  style={{ ...BUTTON_STYLE, width: "100%", justifyContent: "center" }}
+                  onClick={() => void openMediaLibrary("widget")}
+                >
+                  <ImageIcon size={14} /> Media Library
+                </button>
+                <button
+                  type="button"
+                  style={{ ...BUTTON_STYLE, width: "100%", justifyContent: "center" }}
+                  onClick={() => openImageUpload("widget")}
+                >
+                  <Upload size={14} /> Upload Image
+                </button>
+              </div>
+              {(node.props.image || node.props.src) ? (
+                <button
+                  type="button"
+                  style={{ ...BUTTON_STYLE, width: "100%", justifyContent: "center", marginBottom: 10, color: "#b42318" }}
+                  onClick={() => clearProps("image", "src", "mediaId")}
+                >
+                  <X size={14} /> Remove Image
+                </button>
+              ) : null}
+              <TextControl
+                label="Image URL"
+                value={String(node.props.image || node.props.src || "")}
+                onChange={(value) => updatePropsValues({ image: value, src: value })}
+                placeholder="https://..."
+              />
+              <TextControl
+                label="Alternative Text"
+                value={String(node.props.alt || "")}
+                onChange={(value) => updateProps("alt", value)}
+              />
+
               <TextControl
                 label="Title"
                 value={String(node.props.title || "")}
@@ -9128,69 +9278,6 @@ export default function UniversalBuilder({ target }: Props) {
                 {(Array.isArray(node.props.tabs) ? node.props.tabs as Array<Record<string, unknown>> : []).map((tab, index) => <div key={String(tab.id || index)} style={{ border: "1px solid #dbe3ed", borderRadius: 8, padding: 8, marginBottom: 8 }}><TextControl label="Tab Title" value={String(tab.title || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], title: value }; updateProps("tabs", all); }} /><TextControl label="Category Slug" value={String(tab.categorySlug || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], categorySlug: value }; updateProps("tabs", all); }} /><button type="button" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => updateProps("tabs", (node.props.tabs as unknown[] || []).filter((_, i) => i !== index))}><Trash2 size={13} /> Remove Tab</button></div>)}
                 <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={() => updateProps("tabs", [...(Array.isArray(node.props.tabs) ? node.props.tabs : []), { id: `post-tab-${Date.now()}`, title: "New Tab", categorySlug: "" }])}><Plus size={14} /> Add Post Tab</button>
               </> : null}
-            </ControlGroup>
-          )}
-
-          {node.type === "form" && (
-            <ControlGroup title="Form" defaultOpen>
-              <SelectControl
-                label="Published Form"
-                value={String(node.props.formId || "")}
-                options={[
-                  { label: "Choose a published form", value: "" },
-                  ...builderForms.map((form) => ({
-                    label: `${form.title} (${form.slug})`,
-                    value: form.id,
-                  })),
-                ]}
-                onChange={(value) => updateProps("formId", value)}
-              />
-
-              {!builderFormsLoaded ? (
-                <p style={{ color: "#64748b", fontSize: 12 }}>
-                  Loading published forms…
-                </p>
-              ) : null}
-              {builderFormsError ? (
-                <p role="alert" style={{ color: "#b42318", fontSize: 12 }}>
-                  {builderFormsError}
-                </p>
-              ) : null}
-              {builderFormsLoaded && !builderFormsError && !builderForms.length ? (
-                <p style={{ color: "#64748b", fontSize: 12 }}>
-                  No published forms found.{" "}
-                  <Link href="/admin/forms">Create and publish a form</Link>.
-                </p>
-              ) : builderForms.length > 0 && !builderFormsError ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  <p style={{ margin: 0, color: "#64748b", fontSize: 12 }}>
-                    Use the drag-and-drop form editor to add fields, arrange columns,
-                    and configure submission messages.
-                  </p>
-                  <Link
-                    href="/admin/forms"
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      ...BUTTON_STYLE,
-                      display: "flex",
-                      justifyContent: "center",
-                      textAlign: "center",
-                    }}
-                  >
-                    <Pencil size={14} /> Open Form Fields Editor
-                  </Link>
-                </div>
-              ) : null}
-
-              {!node.props.formId &&
-              Array.isArray(node.props.fields) &&
-              node.props.fields.length > 0 ? (
-                <p style={{ color: "#64748b", fontSize: 12 }}>
-                  This is a legacy inline form. Its saved fields are preserved; select a
-                  published form to use the current form editor and submission flow.
-                </p>
-              ) : null}
             </ControlGroup>
           )}
 
@@ -10705,7 +10792,7 @@ export default function UniversalBuilder({ target }: Props) {
             <UnitControl label="Box Radius" value={String(deviceProps.boxRadius || "8px")} onChange={(value) => updateResponsiveProp("boxRadius", value)} allowAuto={false} />
           </ControlGroup>
         ) : null}
-{!LAYOUT_TYPES.has(node.type) ? (
+        {!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup title="Opacity">
           {renderStyleStateControl("opacity")}
           <Field label="Opacity">
@@ -10722,8 +10809,8 @@ export default function UniversalBuilder({ target }: Props) {
             />
           </Field>
         </ControlGroup>
-) : null}
-{!LAYOUT_TYPES.has(node.type) ? (
+        ) : null}
+        {!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup title="CSS Filters">
           {renderStyleStateControl("filters")}
           {(
@@ -10747,7 +10834,7 @@ export default function UniversalBuilder({ target }: Props) {
             />
           ))}
         </ControlGroup>
-) : null}
+        ) : null}
         {node.type === "image-box" ? (
           <ControlGroup title="Image" defaultOpen>
             {renderStyleStateControl("imageBoxImageBorder")}
@@ -10946,17 +11033,7 @@ export default function UniversalBuilder({ target }: Props) {
                   <X size={15} /> Remove Background Image
                 </button>
               ) : null}
-              <SelectControl
-                label="Image Resolution"
-                value={String(background.resolution || "full")}
-                options={["thumbnail", "medium", "large", "full"].map((value) => ({
-                  label: value[0].toUpperCase() + value.slice(1),
-                  value,
-                }))}
-                onChange={(value) => updateCurrentBackground("resolution", value)}
-              />
-
-              <SelectControl
+<SelectControl
                 label="Position"
                 value={String(background.position || "center center")}
                 options={[
@@ -11202,7 +11279,7 @@ export default function UniversalBuilder({ target }: Props) {
           </p>
         </ControlGroup>
 
-{!LAYOUT_TYPES.has(node.type) ? (
+        {!LAYOUT_TYPES.has(node.type) ? (
         <ControlGroup
           title={
             node.type === "image-box"
@@ -11832,9 +11909,7 @@ export default function UniversalBuilder({ target }: Props) {
               onChange={(value) => updateResponsiveStyle("order", value)}
             />
           ) : null}
-        </ControlGroup>
 
-        <ControlGroup title="Positioning">
           <SelectControl
             label="Position"
             value={String(node.styles.position || "default")}
@@ -11866,6 +11941,8 @@ export default function UniversalBuilder({ target }: Props) {
             }
           />
         </ControlGroup>
+
+
 
         <ControlGroup title="Transform">
           {renderStyleStateControl("transform")}
@@ -12004,7 +12081,7 @@ export default function UniversalBuilder({ target }: Props) {
           ) : null}
         </ControlGroup>
 
-        <ControlGroup title="Display Conditions">
+        <ControlGroup title="Visibility">
           <SelectControl
             label="Visibility"
             value={String(node.advanced?.displayCondition || "always")}
@@ -12016,21 +12093,7 @@ export default function UniversalBuilder({ target }: Props) {
           />
         </ControlGroup>
 
-        <ControlGroup title="Cache Settings">
-          <Field label="Enable Element Cache">
-            <input
-              type="checkbox"
-              checked={node.advanced?.cacheEnabled !== false}
-              onChange={(event) => updateAdvanced("cacheEnabled", event.target.checked)}
-            />
-          </Field>
-          <TextControl
-            label="Cache Duration (seconds)"
-            type="number"
-            value={String(node.advanced?.cacheDuration ?? 300)}
-            onChange={(value) => updateAdvanced("cacheDuration", Math.max(0, Number(value)))}
-          />
-        </ControlGroup>
+
 
         <ControlGroup title="Responsive">
           {(
@@ -12425,6 +12488,31 @@ export default function UniversalBuilder({ target }: Props) {
                 {status === "PUBLISHED" ? "Published" : "Draft"}
               </span>
             </div>
+            {target.kind === "page" ? (
+              <label className={styles.pageSwitcher}>
+                <span className={styles.pageSwitcherLabel}>Edit Page</span>
+                <select
+                  aria-label="Switch page in Builder"
+                  className={styles.pageSwitcherSelect}
+                  value={target.id || ""}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    if (nextId && nextId !== target.id) {
+                      window.location.assign(`/admin/builder/pages/${encodeURIComponent(nextId)}`);
+                    }
+                  }}
+                >
+                  {target.id && !builderPages.some((page) => page.id === target.id) ? (
+                    <option value={target.id}>{title || "Current page"}</option>
+                  ) : null}
+                  {builderPages.map((page) => (
+                    <option key={page.id} value={page.id}>
+                      {page.title} {page.status === "PUBLISHED" ? "· Published" : page.status === "REVIEW" ? "· Review" : "· Draft"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </div>
 
           <div className={styles.deviceControls}>
@@ -12924,15 +13012,38 @@ export default function UniversalBuilder({ target }: Props) {
                       ))}
                     </div>
 
-                    {activeInspectorTab === "content" && renderContentPanel()}
+                    {selectedNode.type === "form" ? (
+                      <>
+                        <BuilderFormControls
+                          formId={String(selectedNode.props.formId || "")}
+                          forms={builderForms}
+                          formsLoaded={builderFormsLoaded}
+                          formsError={builderFormsError}
+                          globalColors={globalStyles.colors}
+                          globalFonts={globalStyles.fonts}
+                          activeTab={activeInspectorTab}
+                          onFormChange={(formId) => {
+                            updateProps("formId", formId);
+                            if (!formId) setBuilderFormPreview(null);
+                          }}
+                          onPreviewChange={updateBuilderFormPreview}
+                          onSaved={() => setBuilderFormsRefreshKey((current) => current + 1)}
+                        />
+                        {activeInspectorTab === "advanced" ? renderAdvancedPanel() : null}
+                      </>
+                    ) : (
+                      <>
+                        {activeInspectorTab === "content" && renderContentPanel()}
 
-                    {isLayoutNode &&
-                      activeInspectorTab === "layout" &&
-                      renderLayoutPanel()}
+                        {isLayoutNode &&
+                          activeInspectorTab === "layout" &&
+                          renderLayoutPanel()}
 
-                    {activeInspectorTab === "style" && renderStylePanel()}
+                        {activeInspectorTab === "style" && renderStylePanel()}
 
-                    {activeInspectorTab === "advanced" && renderAdvancedPanel()}
+                        {activeInspectorTab === "advanced" && renderAdvancedPanel()}
+                      </>
+                    )}
 
                     <button
                       type="button"
@@ -13051,6 +13162,7 @@ export default function UniversalBuilder({ target }: Props) {
                           node={node}
                           selectedId={selectedId}
                           device={device}
+                          builderFormPreview={builderFormPreview}
                           onSelect={(id) => {
                             const current = findNode(layout.root, id);
 

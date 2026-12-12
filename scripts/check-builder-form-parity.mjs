@@ -35,7 +35,14 @@ const paletteTypes = widgetDefinitions
 
 const checks = [
   ["Form widget uses the in-builder field editor", files.builder.includes("<BuilderFormControls")],
-  ["Form changes update the canvas preview before saving", files.builder.includes("BuilderFormPreviewDraftContext") && files.builder.includes("onPreviewChange={updateBuilderFormPreview}") && files.controls.includes("onPreviewChange(form.id") && files.shortcode.includes("previewData")],
+  ["Form changes update the canvas preview before saving", files.builder.includes("builderFormPreview") && files.builder.includes("onPreviewChange={updateBuilderFormPreview}") && files.builder.includes("previewData={previewDraft}") && files.controls.includes("onPreviewChange(form.id") && files.shortcode.includes("previewData")],
+  ["Canvas Form preview receives the selected form ID (not only a shortcode string)", /<PublicShortcodeWidget[\s\S]*?formId={formId}[\s\S]*?previewData={previewDraft}/.test(files.builder)],
+  ["Admin Builder can choose existing Draft and Published forms", files.builder.includes('form.status === "ARCHIVED"') && !files.builder.includes('form.status !== "PUBLISHED"') && files.builder.includes(`status: typeof form.status === "string" ? form.status : "DRAFT"`)],
+  ["Form inspector includes Elementor-style generic Advanced controls", files.builder.includes("<BuilderFormControls") && files.builder.includes("activeTab={activeInspectorTab}") && files.builder.includes(`activeInspectorTab === "advanced" ? renderAdvancedPanel()` )],
+  ["Form Style controls use one full-width column", /\.controlGrid\{display:grid;grid-template-columns:minmax\(0,1fr\)/.test(fs.readFileSync(path.join(projectRoot, "src/components/admin/BuilderFormControls.module.css"), "utf8"))],
+  ["Form Style controls can use site-wide Global Color tokens", files.builder.includes("globalColors={globalStyles.colors}") && files.controls.includes("var(--builder-color-") && files.controls.includes("globalColors={globalColors}")],
+  ["Form typography controls can use site-wide Global Font tokens", files.builder.includes("globalFonts={globalStyles.fonts}") && files.controls.includes("var(--builder-font-") && files.controls.includes("globalFonts={globalFonts}")],
+  ["Form actions support dynamic email recipients from Email fields", files.controls.includes("To Recipient Source") && files.controls.includes("CC Recipient Source") && files.controls.includes("To Email Field") && files.controls.includes("Reply-To Email Field")],
   ["Draft form preview uses the authenticated admin form API", files.shortcode.includes("/api/admin/forms/") && files.shortcode.includes("preview && formId")],
   ["Public renderer uses the published shortcode endpoint", files.shortcode.includes("/api/public/builder/shortcode")],
   ["Field repeater supports drag/drop and move up/down", files.controls.includes("onDragStart") && files.controls.includes("onDrop") && files.controls.includes("reorderField") && files.controls.includes("function moveField")],
