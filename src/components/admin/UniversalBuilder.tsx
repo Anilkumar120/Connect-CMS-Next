@@ -79,11 +79,11 @@ import * as LucideIcons from "lucide-react";
 
 import Link from "next/link";
 import sanitizeHtml from "sanitize-html";
+import { sanitizeBuilderRichText } from "@/lib/builder/rich-text";
 import MediaPickerModal, {
   type MediaPickerItem,
 } from "@/components/admin/MediaPickerModal";
 import IconPicker from "@/components/admin/IconPicker";
-import BannerRichTextEditor from "@/components/admin/BannerRichTextEditor";
 import BuilderRichTextEditor from "@/components/admin/BuilderRichTextEditor";
 import BannerSlider, {
   type BannerSliderSlide,
@@ -2748,7 +2748,7 @@ function PreviewNode({
         >
           {String(props.title || "This is an Alert")}
         </strong>
-        <p
+        <div
           style={{
             margin: "5px 0 0",
             color: String(props.descriptionColor || ""),
@@ -2756,9 +2756,8 @@ function PreviewNode({
             fontWeight: String(props.descriptionFontWeight || ""),
             textShadow: String(props.descriptionTextShadow || ""),
           }}
-        >
-          {String(props.message || "I am a description. Click the edit button to change this text.")}
-        </p>
+          dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.message || "I am a description. Click the edit button to change this text.")) }}
+        />
         {props.dismissible !== false ? (
           <span
             aria-hidden="true"
@@ -3295,7 +3294,7 @@ function PreviewNode({
         ) : null}
         <div>
           <h3>{String(props.title || "Title")}</h3>
-          <p>{String(props.description || "")}</p>
+          <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }} />
         </div>
       </div>
     );
@@ -3390,9 +3389,10 @@ function PreviewNode({
           <h3 style={imageBoxTextStyle(imageBoxTitleStyle)}>
             {String(props.title || "Image Box")}
           </h3>
-          <p style={imageBoxTextStyle(imageBoxDescriptionStyle)}>
-            {String(props.description || "")}
-          </p>
+          <div
+            style={imageBoxTextStyle(imageBoxDescriptionStyle)}
+            dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }}
+          />
           {props.caption ? <small>{String(props.caption)}</small> : null}
         </div>
       </div>
@@ -3831,7 +3831,7 @@ function PreviewNode({
                 <ChevronDown size={16} aria-hidden="true" />
               </summary>
               <div style={{ padding: contentPadding, color: String(props.contentColor || "#334155"), background: String(props.contentBackground || "#ffffff"), borderTop: `1px solid ${dividerColor}` }}>
-                {item.content || ""}
+                <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(item.content || "") }} />
               </div>
             </details>
           );
@@ -3850,7 +3850,7 @@ function PreviewNode({
         >
           {String(props.title || "Toggle")}
         </summary>
-        <div style={{ paddingTop: 10 }}>{String(props.content || "")}</div>
+        <div style={{ paddingTop: 10 }} dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.content || "")) }} />
       </details>
     );
   }
@@ -3896,7 +3896,7 @@ function PreviewNode({
           })}
         </div>
         <div role="tabpanel" style={{ padding: cssLength(props.tabContentPadding, "14px"), color: String(props.tabContentColor || "#334155"), background: String(props.tabContentBackground || "#ffffff"), border: `1px solid ${dividerColor}`, borderTop: 0, minWidth: 0 }}>
-          {active?.content || ""}
+          <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(active?.content || "") }} />
         </div>
       </div>
     );
@@ -4114,7 +4114,7 @@ function PreviewNode({
   if (node.type === "testimonial") {
     return (
       <blockquote {...commonProps}>
-        <p>{String(props.quote || "")}</p>
+        <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.quote || "")) }} />
         <strong>{String(props.name || "")}</strong>
         <small>{String(props.role || "")}</small>
       </blockquote>
@@ -4161,7 +4161,7 @@ function PreviewNode({
     return (
       <div {...commonProps}>
         <h3>{String(props.title || "")}</h3>
-        <p>{String(props.description || "")}</p>
+        <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }} />
         <a href={String(props.buttonUrl || "#")}>
           {String(props.buttonText || "Learn More")}
         </a>
@@ -4458,7 +4458,7 @@ function PreviewNode({
         <div>
           {props.showName !== false ? <strong>{String(props.authorName || "Author")}</strong> : null}
           {props.authorRole ? <div>{String(props.authorRole)}</div> : null}
-          {props.showBio !== false ? <p>{String(props.authorBio || "Author biography")}</p> : null}
+          {props.showBio !== false ? <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.authorBio || "Author biography")) }} /> : null}
         </div>
       </div>
     );
@@ -4478,7 +4478,7 @@ function PreviewNode({
   }
 
   if (node.type === "archive-description") {
-    return <p {...commonProps}>{String(props.description || "Archive description will appear here.")}</p>;
+    return <div {...commonProps} dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "Archive description will appear here.")) }} />;
   }
 
   if (node.type === "pagination") {
@@ -4505,7 +4505,7 @@ function PreviewNode({
         style={{ ...inlineStyle, minHeight: inlineStyle.minHeight || 180, cursor: "pointer" }}
       >
         <strong>{String(showingBack ? props.backTitle || "Back Title" : props.frontTitle || "Front Title")}</strong>
-        <p>{String(showingBack ? props.backDescription || "Back description" : props.frontDescription || "Front description")}</p>
+        <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(showingBack ? props.backDescription || "Back description" : props.frontDescription || "Front description")) }} />
         {showingBack ? (
           <span className={styles.previewButton}>{String(props.backButtonText || "Learn More")}</span>
         ) : (
@@ -4585,7 +4585,7 @@ function PreviewNode({
           <div key={item.id || index} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 0", borderBottom: "1px solid #e2e8f0" }}>
             <div>
               <strong>{item.title || `Item ${index + 1}`}</strong>
-              {item.description ? <p style={{ margin: "4px 0 0", color: "#64748b" }}>{item.description}</p> : null}
+              {item.description ? <div style={{ margin: "4px 0 0", color: "#64748b" }} dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(item.description) }} /> : null}
             </div>
             <strong>{item.price || ""}</strong>
           </div>
@@ -7911,7 +7911,7 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "alert" && (
             <>
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
-              <Field label="Content"><textarea rows={4} value={String(node.props.message || "")} onChange={(event) => updateProps("message", event.target.value)} style={CONTROL_STYLE} /></Field>
+              <Field label="Message / Description"><BuilderRichTextEditor value={String(node.props.message || "")} onChange={(value) => updateProps("message", value)} height={220} minHeight={180} /></Field>
               <SelectControl label="Type" value={String(node.props.alertType || "info")} options={[{ label: "Info", value: "info" }, { label: "Success", value: "success" }, { label: "Warning", value: "warning" }, { label: "Danger", value: "danger" }]} onChange={(value) => updateProps("alertType", value)} />
               <Field label="Dismiss Icon"><input type="checkbox" checked={node.props.dismissible !== false} onChange={(event) => updateProps("dismissible", event.target.checked)} /></Field>
               {node.props.dismissible !== false ? (
@@ -8532,11 +8532,9 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(node.props.title || "")}
                 onChange={(value) => updateProps("title", value)}
               />
-              <TextControl
-                label="Description"
-                value={String(node.props.description || "")}
-                onChange={(value) => updateProps("description", value)}
-              />
+              <Field label="Short Description (Rich Text)">
+                <BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} />
+              </Field>
               <SegmentedControl
                 label="Icon Position"
                 value={String(deviceProps.iconPosition || "top")}
@@ -8628,11 +8626,9 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(node.props.title || "")}
                 onChange={(value) => updateProps("title", value)}
               />
-              <TextControl
-                label="Description"
-                value={String(node.props.description || "")}
-                onChange={(value) => updateProps("description", value)}
-              />
+              <Field label="Short Description (Rich Text)">
+                <BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} />
+              </Field>
               <SelectControl
                 label="Image Position"
                 value={String(node.props.imagePosition || "top")}
@@ -8758,13 +8754,8 @@ export default function UniversalBuilder({ target }: Props) {
 
           {node.type === "testimonial" && (
             <>
-              <Field label="Quote">
-                <textarea
-                  rows={5}
-                  value={String(node.props.quote || "")}
-                  onChange={(event) => updateProps("quote", event.target.value)}
-                  style={CONTROL_STYLE}
-                />
+              <Field label="Quote (Rich Text)">
+                <BuilderRichTextEditor value={String(node.props.quote || "")} onChange={(value) => updateProps("quote", value)} height={240} minHeight={190} />
               </Field>
               <TextControl label="Name" value={String(node.props.name || "")} onChange={(value) => updateProps("name", value)} />
               <TextControl label="Role" value={String(node.props.role || "")} onChange={(value) => updateProps("role", value)} />
@@ -8774,7 +8765,7 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "call-to-action" && (
             <>
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
-              <TextControl label="Description" value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} />
+              <Field label="Description (Rich Text)"><BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} /></Field>
               <TextControl label="Button Text" value={String(node.props.buttonText || "Learn More")} onChange={(value) => updateProps("buttonText", value)} />
               <TextControl
                 label="Button URL"
@@ -8788,9 +8779,9 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "flip-box" && (
             <ControlGroup title="Front & Back Content" defaultOpen>
               <TextControl label="Front Title" value={String(node.props.frontTitle || "")} onChange={(value) => updateProps("frontTitle", value)} />
-              <Field label="Front Description"><textarea rows={3} value={String(node.props.frontDescription || "")} onChange={(event) => updateProps("frontDescription", event.target.value)} style={CONTROL_STYLE} /></Field>
+              <Field label="Front Description (Rich Text)"><BuilderRichTextEditor value={String(node.props.frontDescription || "")} onChange={(value) => updateProps("frontDescription", value)} height={220} minHeight={180} /></Field>
               <TextControl label="Back Title" value={String(node.props.backTitle || "")} onChange={(value) => updateProps("backTitle", value)} />
-              <Field label="Back Description"><textarea rows={3} value={String(node.props.backDescription || "")} onChange={(event) => updateProps("backDescription", event.target.value)} style={CONTROL_STYLE} /></Field>
+              <Field label="Back Description (Rich Text)"><BuilderRichTextEditor value={String(node.props.backDescription || "")} onChange={(value) => updateProps("backDescription", value)} height={220} minHeight={180} /></Field>
               <TextControl label="Flip Hint" value={String(node.props.flipHint || "Click to view more")} onChange={(value) => updateProps("flipHint", value)} />
               <TextControl label="Button Text" value={String(node.props.backButtonText || "Learn More")} onChange={(value) => updateProps("backButtonText", value)} />
               <TextControl label="Button URL" value={String(node.props.backButtonUrl || "#")} onChange={(value) => updateProps("backButtonUrl", value)} />
@@ -8853,22 +8844,17 @@ export default function UniversalBuilder({ target }: Props) {
           {node.type === "post-content" && <p style={{ color: "#64748b", fontSize: 12 }}>Automatically displays the current post content. For security, embedded scripts are removed.</p>}
           {node.type === "featured-image" && <TextControl label="Image Alt Text" value={String(node.props.alt || "")} onChange={(value) => updateProps("alt", value)} />}
           {node.type === "post-info" && <>{(["showDate", "showAuthor", "showCategories", "showComments"] as const).map((key) => <Field key={key} label={`Show ${key.replace("show", "")}`}><input type="checkbox" checked={node.props[key] !== false} onChange={(event) => updateProps(key, event.target.checked)} /></Field>)}<TextControl label="Fallback Text" value={String(node.props.fallbackText || "Post metadata")} onChange={(value) => updateProps("fallbackText", value)} /></>}
-          {node.type === "author-box" && <><TextControl label="Author Name" value={String(node.props.authorName || "Author")} onChange={(value) => updateProps("authorName", value)} /><TextControl label="Author Role" value={String(node.props.authorRole || "")} onChange={(value) => updateProps("authorRole", value)} /><Field label="Author Biography"><textarea rows={4} value={String(node.props.authorBio || "")} onChange={(event) => updateProps("authorBio", event.target.value)} style={CONTROL_STYLE} /></Field><TextControl label="Author Image URL" value={String(node.props.authorImage || "")} onChange={(value) => updateProps("authorImage", value)} /><Field label="Show Image"><input type="checkbox" checked={node.props.showImage !== false} onChange={(event) => updateProps("showImage", event.target.checked)} /></Field><Field label="Show Name"><input type="checkbox" checked={node.props.showName !== false} onChange={(event) => updateProps("showName", event.target.checked)} /></Field><Field label="Show Biography"><input type="checkbox" checked={node.props.showBio !== false} onChange={(event) => updateProps("showBio", event.target.checked)} /></Field></>}
+          {node.type === "author-box" && <><TextControl label="Author Name" value={String(node.props.authorName || "Author")} onChange={(value) => updateProps("authorName", value)} /><TextControl label="Author Role" value={String(node.props.authorRole || "")} onChange={(value) => updateProps("authorRole", value)} /><Field label="Author Biography (Rich Text)"><BuilderRichTextEditor value={String(node.props.authorBio || "")} onChange={(value) => updateProps("authorBio", value)} height={220} minHeight={180} /></Field><TextControl label="Author Image URL" value={String(node.props.authorImage || "")} onChange={(value) => updateProps("authorImage", value)} /><Field label="Show Image"><input type="checkbox" checked={node.props.showImage !== false} onChange={(event) => updateProps("showImage", event.target.checked)} /></Field><Field label="Show Name"><input type="checkbox" checked={node.props.showName !== false} onChange={(event) => updateProps("showName", event.target.checked)} /></Field><Field label="Show Biography"><input type="checkbox" checked={node.props.showBio !== false} onChange={(event) => updateProps("showBio", event.target.checked)} /></Field></>}
           {node.type === "post-navigation" && <><TextControl label="Previous Label" value={String(node.props.previousText || "Previous Post")} onChange={(value) => updateProps("previousText", value)} /><TextControl label="Next Label" value={String(node.props.nextText || "Next Post")} onChange={(value) => updateProps("nextText", value)} /><Field label="Show Previous"><input type="checkbox" checked={node.props.showPrevious !== false} onChange={(event) => updateProps("showPrevious", event.target.checked)} /></Field><Field label="Show Next"><input type="checkbox" checked={node.props.showNext !== false} onChange={(event) => updateProps("showNext", event.target.checked)} /></Field></>}
           {node.type === "archive-title" && <TextControl label="Title" value={String(node.props.title || "Archive")} onChange={(value) => updateProps("title", value)} />}
-          {node.type === "archive-description" && <Field label="Description"><textarea rows={4} value={String(node.props.description || "")} onChange={(event) => updateProps("description", event.target.value)} style={CONTROL_STYLE} /></Field>}
+          {node.type === "archive-description" && <Field label="Description (Rich Text)"><BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} /></Field>}
           {node.type === "pagination" && <><TextControl label="Previous Text" value={String(node.props.previousText || "Previous")} onChange={(value) => updateProps("previousText", value)} /><TextControl label="Next Text" value={String(node.props.nextText || "Next")} onChange={(value) => updateProps("nextText", value)} /><TextControl label="Previous URL" value={String(node.props.previousUrl || "?page=1")} onChange={(value) => updateProps("previousUrl", value)} /><TextControl label="Next URL" value={String(node.props.nextUrl || "?page=2")} onChange={(value) => updateProps("nextUrl", value)} /></>}
 
           {node.type === "toggle" && (
             <>
               <TextControl label="Title" value={String(node.props.title || "")} onChange={(value) => updateProps("title", value)} />
-              <Field label="Content">
-                <textarea
-                  rows={5}
-                  value={String(node.props.content || "")}
-                  onChange={(event) => updateProps("content", event.target.value)}
-                  style={CONTROL_STYLE}
-                />
+              <Field label="Content (Rich Text)">
+                <BuilderRichTextEditor value={String(node.props.content || "")} onChange={(value) => updateProps("content", value)} height={240} minHeight={190} />
               </Field>
               <Field label="Open by Default">
                 <input
@@ -9237,7 +9223,7 @@ export default function UniversalBuilder({ target }: Props) {
                       </div>
                     </details>
                   ) : node.type === "price-list" ? (
-                    <><TextControl label="Title" value={String(entry.title || "")} onChange={(value) => updateRepeaterItem(index, { title: value })} /><TextControl label="Price" value={String(entry.price || "")} onChange={(value) => updateRepeaterItem(index, { price: value })} /><TextControl label="Description" value={String(entry.description || "")} onChange={(value) => updateRepeaterItem(index, { description: value })} /></>
+                    <><TextControl label="Title" value={String(entry.title || "")} onChange={(value) => updateRepeaterItem(index, { title: value })} /><TextControl label="Price" value={String(entry.price || "")} onChange={(value) => updateRepeaterItem(index, { price: value })} /><Field label="Description (Rich Text)"><BuilderRichTextEditor value={String(entry.description || "")} onChange={(value) => updateRepeaterItem(index, { description: value })} height={200} minHeight={160} /></Field></>
                   ) : (
                     <>
                       <Field label="Item Icon (Optional)">
@@ -9254,7 +9240,7 @@ export default function UniversalBuilder({ target }: Props) {
                         </button>
                       </Field>
                       <TextControl label="Title" value={String(entry.title || "")} onChange={(value) => updateRepeaterItem(index, { title: value })} />
-                      <Field label="Content"><textarea rows={4} value={String(entry.content || "")} onChange={(event) => updateRepeaterItem(index, { content: event.target.value })} style={CONTROL_STYLE} /></Field>
+                      <Field label="Content (Rich Text)"><BuilderRichTextEditor value={String(entry.content || "")} onChange={(value) => updateRepeaterItem(index, { content: value })} height={220} minHeight={180} /></Field>
                     </>
                   )}
                 </div>
@@ -9375,10 +9361,12 @@ export default function UniversalBuilder({ target }: Props) {
                       onChange={(value) => updateSlide(slideIndex, "heading", value)}
                     />
                     <Field label="Rich Text">
-                      <BannerRichTextEditor
+                      <BuilderRichTextEditor
                         key={`${node.id}-${slideIndex}-rich-text`}
                         value={String(slide.description || slide.content || "")}
                         onChange={(value) => updateSlide(slideIndex, "description", value)}
+                        height={220}
+                        minHeight={180}
                       />
                     </Field>
 

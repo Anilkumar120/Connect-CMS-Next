@@ -2,6 +2,7 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
 
 import sanitizeHtml from "sanitize-html";
+import { sanitizeBuilderRichText } from "@/lib/builder/rich-text";
 import Link from "next/link";
 import type {
   BuilderGlobalStyles,
@@ -1198,6 +1199,9 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   };
   const stringProp = (key: string, fallback = "") =>
     typeof props[key] === "string" ? (props[key] as string) : fallback;
+  const richTextValue = (value: unknown) =>
+    resolveInlineDynamicContent(sanitizeBuilderRichText(value), postContext);
+  const richTextProp = (key: string, fallback = "") => richTextValue(stringProp(key, fallback));
   const styleProp = (key: string, fallback: string) =>
     `var(--builder-prop-${key}, ${fallback})`;
   const optionalStyleProp = (key: string, fallback: string) =>
@@ -1286,13 +1290,13 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   }
   if (node.type === "author-box") {
     const authorImage = imageUrl(props.authorImage);
-    return <div key={node.id} {...common} style={{ ...style, display: "var(--builder-style-display, flex)", gap: "var(--builder-style-gap, 14px)", alignItems: "var(--builder-style-align-items, center)" }}>{props.showImage !== false && authorImage ? <img src={authorImage} alt={stringProp("authorName", "Author")} style={{ width: 64, height: 64, borderRadius: "50%", objectFit: "cover" }} /> : null}<div>{props.showName !== false ? <strong>{stringProp("authorName", "Author")}</strong> : null}{stringProp("authorRole") ? <div>{stringProp("authorRole")}</div> : null}{props.showBio !== false && stringProp("authorBio") ? <p>{stringProp("authorBio")}</p> : null}</div></div>;
+    return <div key={node.id} {...common} style={{ ...style, display: "var(--builder-style-display, flex)", gap: "var(--builder-style-gap, 14px)", alignItems: "var(--builder-style-align-items, center)" }}>{props.showImage !== false && authorImage ? <img src={authorImage} alt={stringProp("authorName", "Author")} style={{ width: 64, height: 64, borderRadius: "50%", objectFit: "cover" }} /> : null}<div>{props.showName !== false ? <strong>{stringProp("authorName", "Author")}</strong> : null}{stringProp("authorRole") ? <div>{stringProp("authorRole")}</div> : null}{props.showBio !== false && stringProp("authorBio") ? <div dangerouslySetInnerHTML={{ __html: richTextProp("authorBio") }} /> : null}</div></div>;
   }
   if (node.type === "post-navigation" && postContext) {
     return <PublicPostNavigation key={node.id} postId={postContext.id} postTypeId={postContext.postTypeId} publishedAt={postContext.publishedAt} prefix={postUrlPrefix} showPrevious={props.showPrevious !== false} showNext={props.showNext !== false} previousText={stringProp("previousText", "Previous Post")} nextText={stringProp("nextText", "Next Post")} />;
   }
   if (node.type === "archive-title") return <h1 key={node.id} {...common}>{stringProp("title", "Archive")}</h1>;
-  if (node.type === "archive-description") return <p key={node.id} {...common}>{stringProp("description")}</p>;
+  if (node.type === "archive-description") return <div key={node.id} {...common} dangerouslySetInnerHTML={{ __html: richTextProp("description") }} />;
   if (node.type === "pagination") return <nav key={node.id} {...common} aria-label="Pagination"><a href={stringProp("previousUrl", "?page=1")}>{stringProp("previousText", "Previous")}</a><span style={{ margin: "0 12px" }}>{stringProp("currentLabel", "Page")}</span><a href={stringProp("nextUrl", "?page=2")}>{stringProp("nextText", "Next")}</a></nav>;
 
   if (node.type === "alert") {
@@ -1303,6 +1307,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       className={className}
       title={stringProp("title", "Alert heading")}
       message={stringProp("message", "Write your notice here.")}
+      messageHtml={richTextProp("message", "Write your notice here.")}
       alertType={stringProp("alertType", "info")}
       dismissible={props.dismissible !== false}
       dismissIcon={stringProp("dismissIcon", "X")}
@@ -1378,36 +1383,8 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     ) : <Tag key={node.id} {...common}>{text(node)}</Tag>;
   }
   if (node.type === "text") {
-    const sanitizedRichText = sanitizeHtml(stringProp("content"), {
-      allowedTags: [...sanitizeHtml.defaults.allowedTags, "h1", "h2", "h3", "h4", "h5", "h6", "img", "figure", "figcaption", "table", "thead", "tbody", "tr", "th", "td", "hr", "span"],
-      allowedAttributes: {
-        ...sanitizeHtml.defaults.allowedAttributes,
-        "*": ["class", "style", "title"],
-        a: ["href", "target", "rel", "title"],
-        img: ["src", "alt", "title", "width", "height", "loading"],
-        span: ["data-builder-dynamic", "data-builder-field", "data-builder-fallback", "contenteditable"],
-        th: ["colspan", "rowspan"],
-        td: ["colspan", "rowspan"],
-      },
-      allowedStyles: {
-        "*": {
-          color: [/^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent)$/i],
-          "background-color": [/^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-z]{3,24}|transparent)$/i],
-          "text-align": [/^(left|right|center|justify)$/i],
-          "font-size": [/^\d+(?:\.\d+)?(?:px|pt|em|rem|%)$/i],
-          "font-weight": [/^(normal|bold|[1-9]00)$/i],
-          "font-style": [/^(normal|italic|oblique)$/i],
-          "text-decoration": [/^(none|underline|line-through)$/i],
-          "line-height": [/^\d+(?:\.\d+)?(?:px|em|rem|%)?$/i],
-        },
-      },
-      allowedSchemes: ["http", "https", "mailto", "tel"],
-      allowProtocolRelative: false,
-    });
-    const richText = resolveInlineDynamicContent(
-      sanitizedRichText,
-      postContext,
-    );
+    const sanitizedRichText = sanitizeBuilderRichText(stringProp("content"));
+    const richText = resolveInlineDynamicContent(sanitizedRichText, postContext);
     const textColumns = Number(props.textColumns);
     const textEditorStyle: BuilderTextInlineStyle = {
       ...style,
@@ -1554,7 +1531,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const hasIcon = Boolean(iconSrc || Icon || symbol);
     const icon = !hasIcon ? null : iconSrc ? <img src={iconSrc} alt="" style={{ width: responsiveIconSize, height: responsiveIconSize, objectFit: "contain" }} /> : Icon ? <Icon size={40} style={{ width: responsiveIconSize, height: responsiveIconSize, color: "currentColor" }} /> : <span style={{ fontSize: responsiveIconSize, color: "currentColor" }}>{symbol}</span>;
-    const content = <div><h3>{stringProp("title", "Feature Title")}</h3><p>{stringProp("description")}</p></div>;
+    const content = <div><h3>{stringProp("title", "Feature Title")}</h3><div dangerouslySetInnerHTML={{ __html: richTextProp("description") }} /></div>;
     return <div key={node.id} {...common} style={{ ...style, color: `var(--builder-style-color, ${responsiveIconColor})`, display: style.display || "var(--builder-style-display, flex)", flexDirection: (style.flexDirection || `var(--builder-style-flex-direction, ${position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"})`) as CSSProperties["flexDirection"], alignItems: style.alignItems || "var(--builder-style-align-items, center)", justifyContent: style.justifyContent || "var(--builder-style-justify-content, flex-start)", flexWrap: (style.flexWrap || "var(--builder-style-flex-wrap, nowrap)") as CSSProperties["flexWrap"], gap: style.gap || styleProp("gap", cssLength(props.gap, "12px")) }}>{icon}{content}</div>;
   }
   if (node.type === "icon-list") {
@@ -1671,7 +1648,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         textAlign: "var(--builder-prop-image-box-content-alignment, center)" as CSSProperties["textAlign"],
       }}>
         <h3 data-builder-image-box-title="true">{stringProp("title")}</h3>
-        <p data-builder-image-box-description="true">{stringProp("description")}</p>
+        <div data-builder-image-box-description="true" dangerouslySetInnerHTML={{ __html: richTextProp("description") }} />
         {props.caption ? <small>{stringProp("caption")}</small> : null}
       </div>
     </div>;
@@ -1925,7 +1902,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
                 </span>
                 <span aria-hidden="true" style={{ flex: "0 0 auto", fontSize: 18, lineHeight: 1 }}>âŒ„</span>
               </summary>
-              <div style={{ padding: contentPadding, color: styleProp("contentColor", stringProp("contentColor", "#334155")), background: styleProp("contentBackground", stringProp("contentBackground", "#ffffff")), borderTop: `1px solid ${dividerColor}` }}>{String(entry.content || "")}</div>
+              <div style={{ padding: contentPadding, color: styleProp("contentColor", stringProp("contentColor", "#334155")), background: styleProp("contentBackground", stringProp("contentBackground", "#ffffff")), borderTop: `1px solid ${dividerColor}` }} dangerouslySetInnerHTML={{ __html: richTextValue(entry.content || "") }} />
             </details>
           );
         })}
@@ -1938,7 +1915,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     return (
       <div key={node.id} {...common}>
         <PublicBuilderTabs
-          items={items as Array<{ id?: string; title?: string; content?: string; iconName?: string; iconImage?: string }>}
+          items={items.map((raw) => { const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : {}; return { id: typeof item.id === "string" ? item.id : undefined, title: typeof item.title === "string" ? item.title : undefined, content: richTextValue(item.content || ""), iconName: typeof item.iconName === "string" ? item.iconName : undefined, iconImage: typeof item.iconImage === "string" ? item.iconImage : undefined }; })}
           style={{ width: "100%", minWidth: 0 }}
           normalColor={styleProp("tabNormalColor", stringProp("tabNormalColor", "#334155"))}
           normalBackground={styleProp("tabNormalBackground", stringProp("tabNormalBackground", "#f1f5f9"))}
@@ -1959,7 +1936,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         />
       </div>
     );
-  }  if (node.type === "toggle") return <details key={node.id} {...common} open={Boolean(props.open)}><summary>{stringProp("title", "Toggle")}</summary><div>{stringProp("content")}</div></details>;
+  }  if (node.type === "toggle") return <details key={node.id} {...common} open={Boolean(props.open)}><summary>{stringProp("title", "Toggle")}</summary><div dangerouslySetInnerHTML={{ __html: richTextProp("content") }} /></details>;
   if (node.type === "counter") {
     const showSeparator =
       props.thousandSeparator !== false &&
@@ -2055,8 +2032,8 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       return <span key={`${node.id}-star-${index}`} style={{ background: `linear-gradient(90deg, ${starColor} ${fill}%, ${emptyColor} ${fill}%)`, backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent" }}>{icon}</span>;
     })}{props.showValue ? <small style={{ marginLeft: 6, fontSize: 12, color: style.color || "#64748b" }}>{rating.toFixed(1)} / {maximum}</small> : null}</div>;
   }
-  if (node.type === "testimonial") return <blockquote key={node.id} {...common}><p>{stringProp("quote")}</p><strong>{stringProp("name")}</strong><small>{stringProp("role")}</small></blockquote>;
-  if (node.type === "flip-box") return <details key={node.id} {...common} style={{ ...style, border: "1px solid #e2e8f0", borderRadius: 10, padding: 18 }}><summary style={{ cursor: "pointer", listStyle: "none" }}><h3>{stringProp("frontTitle", "Front Title")}</h3><p>{stringProp("frontDescription")}</p><span>{stringProp("flipHint", "Click to view more")}</span></summary><div style={{ paddingTop: 14 }}><h3>{stringProp("backTitle", "Back Title")}</h3><p>{stringProp("backDescription")}</p>{stringProp("backButtonUrl") ? <a href={link(props.backButtonUrl)}>{stringProp("backButtonText", "Learn More")}</a> : null}</div></details>;
+  if (node.type === "testimonial") return <blockquote key={node.id} {...common}><div dangerouslySetInnerHTML={{ __html: richTextProp("quote") }} /><strong>{stringProp("name")}</strong><small>{stringProp("role")}</small></blockquote>;
+  if (node.type === "flip-box") return <details key={node.id} {...common} style={{ ...style, border: "1px solid #e2e8f0", borderRadius: 10, padding: 18 }}><summary style={{ cursor: "pointer", listStyle: "none" }}><h3>{stringProp("frontTitle", "Front Title")}</h3><div dangerouslySetInnerHTML={{ __html: richTextProp("frontDescription") }} /><span>{stringProp("flipHint", "Click to view more")}</span></summary><div style={{ paddingTop: 14 }}><h3>{stringProp("backTitle", "Back Title")}</h3><div dangerouslySetInnerHTML={{ __html: richTextProp("backDescription") }} />{stringProp("backButtonUrl") ? <a href={link(props.backButtonUrl)}>{stringProp("backButtonText", "Learn More")}</a> : null}</div></details>;
   if (node.type === "countdown") return <div key={node.id} {...common}><PublicCountdownWidget date={stringProp("date")} showDays={props.showDays !== false} showHours={props.showHours !== false} showMinutes={props.showMinutes !== false} showSeconds={props.showSeconds !== false} expiredText={stringProp("expiredText", "The offer has ended.")} numberColor={styleProp("numberColor", stringProp("numberColor", "#ffffff"))} labelColor={styleProp("labelColor", stringProp("labelColor", "#ffffff"))} boxBackground={styleProp("boxBackground", stringProp("boxBackground", "#0c2f55"))} boxRadius={styleProp("boxRadius", stringProp("boxRadius", "8px"))} style={{ width: "100%", minWidth: 0 }} /></div>;
   if (node.type === "animated-headline") return <div key={node.id} {...common}><PublicAnimatedHeadline beforeText={stringProp("beforeText")} animatedText={Array.isArray(props.animatedText) ? props.animatedText.filter((item): item is string => typeof item === "string") : []} afterText={stringProp("afterText")} animation={stringProp("animation", "typing")} interval={Number(props.interval || 2400)} style={{ width: "100%", minWidth: 0 }} /></div>;
   if (node.type === "share-buttons") return <div key={node.id} {...common}><PublicShareButtons networks={Array.isArray(props.networks) ? props.networks.filter((item): item is string => typeof item === "string") : undefined} showLabels={Boolean(props.showLabels)} buttonSize={Number(props.buttonSize || 40)} iconSize={Number(props.iconSize || 18)} shape={stringProp("shape", "circle")} iconColor={styleProp("iconColor", stringProp("iconColor", "#ffffff"))} backgroundColor={styleProp("iconBackground", stringProp("iconBackground", stringProp("backgroundColor", "#0c2f55")))} buttonSizeCss={styleProp("buttonSize", cssLength(props.buttonSize, "40px"))} iconSizeCss={styleProp("iconSize", cssLength(props.iconSize, "18px"))} style={{ width: "100%", minWidth: 0 }} /></div>;
@@ -2068,9 +2045,9 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   }
   if (node.type === "price-list") {
     const items = Array.isArray(props.items) ? props.items : [];
-    return <ul key={node.id} {...common} style={{ ...style, listStyle: "none", padding: 0, margin: 0, display: style.display || "grid", gridTemplateColumns: style.gridTemplateColumns || "minmax(0, 1fr)", gap: style.gap || "10px" }}>{items.map((item, index) => { const entry = item && typeof item === "object" ? item as Record<string, unknown> : {}; return <li key={String(entry.id || index)} style={{ display: "flex", justifyContent: "space-between", gap: 12, borderBottom: "1px solid #e2e8f0", paddingBottom: 8 }}><span><strong>{String(entry.title || (typeof item === "string" ? item : `Item ${index + 1}`))}</strong>{entry.description ? <small style={{ display: "block" }}>{String(entry.description)}</small> : null}</span>{entry.price ? <strong>{String(entry.price)}</strong> : null}</li>; })}</ul>;
+    return <ul key={node.id} {...common} style={{ ...style, listStyle: "none", padding: 0, margin: 0, display: style.display || "grid", gridTemplateColumns: style.gridTemplateColumns || "minmax(0, 1fr)", gap: style.gap || "10px" }}>{items.map((item, index) => { const entry = item && typeof item === "object" ? item as Record<string, unknown> : {}; return <li key={String(entry.id || index)} style={{ display: "flex", justifyContent: "space-between", gap: 12, borderBottom: "1px solid #e2e8f0", paddingBottom: 8 }}><span><strong>{String(entry.title || (typeof item === "string" ? item : `Item ${index + 1}`))}</strong>{entry.description ? <div style={{ display: "block" }} dangerouslySetInnerHTML={{ __html: richTextValue(entry.description) }} /> : null}</span>{entry.price ? <strong>{String(entry.price)}</strong> : null}</li>; })}</ul>;
   }
-  if (node.type === "call-to-action") return <section key={node.id} {...common}><h3>{stringProp("title")}</h3><p>{stringProp("description")}</p><a href={link(props.buttonUrl)}>{stringProp("buttonText", "Learn More")}</a></section>;
+  if (node.type === "call-to-action") return <section key={node.id} {...common}><h3>{stringProp("title")}</h3><div dangerouslySetInnerHTML={{ __html: richTextProp("description") }} /><a href={link(props.buttonUrl)}>{stringProp("buttonText", "Learn More")}</a></section>;
   if (node.type === "slides") {
     const rawSlides = Array.isArray(props.slides) ? props.slides : [];
     const slides: BannerSliderSlide[] = rawSlides.flatMap((item, index) => {
@@ -2080,18 +2057,12 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
       return [{
         id: typeof entry.id === "string" ? entry.id : String(index),
         heading: typeof entry.heading === "string" ? entry.heading : "",
-        descriptionHtml: sanitizeHtml(
+        descriptionHtml: richTextValue(
           typeof entry.description === "string"
             ? entry.description
             : typeof entry.content === "string"
               ? entry.content
               : "",
-          {
-            allowedTags: ["p", "br", "strong", "b", "em", "i", "u", "s", "ul", "ol", "li", "a", "h3", "h4"],
-            allowedAttributes: { a: ["href", "target", "rel"] },
-            allowedSchemes: ["http", "https", "mailto", "tel"],
-            allowProtocolRelative: false,
-          },
         ),
         backgroundImage: typeof entry.backgroundImage === "string" ? entry.backgroundImage : typeof entry.image === "string" ? entry.image : "",
         backgroundColor: typeof entry.backgroundColor === "string" ? entry.backgroundColor : "",

@@ -91,7 +91,7 @@ export default function PublicBuilderTabs({
         })}
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={`builder-tab-${current?.id || safeActive}`} style={{ minWidth: 0, padding: contentPadding, color: contentColor, background: contentBackground, border: `1px solid ${dividerColor}`, borderTop: 0 }}>
-        {current?.content || ""}
+        <div dangerouslySetInnerHTML={{ __html: current?.content || "" }} />
       </div>
     </div>
   );
