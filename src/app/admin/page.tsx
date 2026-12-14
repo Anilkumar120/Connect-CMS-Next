@@ -268,8 +268,8 @@ async function DashboardContent() {
             </span>
 
             <div>
-              <strong>Customize Appearance</strong>
-              <p>Edit the public header and footer</p>
+              <strong>Theme Builder</strong>
+              <p>Manage site design, header and footer layouts</p>
             </div>
           </Link>
         </section>

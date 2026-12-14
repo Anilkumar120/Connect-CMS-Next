@@ -30,7 +30,7 @@ export async function GET() {
     if (!user || !user.isActive) {
       return NextResponse.json(
         { success: false, message: "Unauthorized" },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -48,7 +48,6 @@ export async function GET() {
         slug: true,
         parentId: true,
         status: true,
-        status: true,
       },
     });
 
@@ -57,7 +56,7 @@ export async function GET() {
 
     function getPagePermalink(
       pageId: string,
-      visited = new Set<string>()
+      visited = new Set<string>(),
     ): string {
       const cached = permalinkCache.get(pageId);
       if (cached) return cached;
@@ -93,7 +92,7 @@ export async function GET() {
 
     return NextResponse.json(
       { success: false, message: "Unable to fetch pages." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -112,7 +111,7 @@ export async function POST(request: NextRequest) {
     if (!user || !user.isActive) {
       return NextResponse.json(
         { success: false, message: "Unauthorized" },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -124,10 +123,9 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           message:
-            validation.error.issues[0]?.message ||
-            "Invalid page information.",
+            validation.error.issues[0]?.message || "Invalid page information.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -143,7 +141,7 @@ export async function POST(request: NextRequest) {
     if (!slug) {
       return NextResponse.json(
         { success: false, message: "Please enter a valid page slug." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -156,7 +154,7 @@ export async function POST(request: NextRequest) {
     if (existingPage) {
       return NextResponse.json(
         { success: false, message: "This page slug already exists." },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
@@ -175,7 +173,7 @@ export async function POST(request: NextRequest) {
       if (!parentPage) {
         return NextResponse.json(
           { success: false, message: "Selected parent page was not found." },
-          { status: 400 }
+          { status: 400 },
         );
       }
     }
@@ -185,12 +183,12 @@ export async function POST(request: NextRequest) {
     if (
       featuredImage &&
       !/^\/uploads\/pages\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(
-        featuredImage
+        featuredImage,
       )
     ) {
       return NextResponse.json(
         { success: false, message: "Invalid featured image." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -208,8 +206,7 @@ export async function POST(request: NextRequest) {
         seoTitle: data.seoTitle || null,
         seoDescription: data.seoDescription || null,
         focusKeyword: data.focusKeyword || null,
-        publishedAt:
-          data.status === "PUBLISHED" ? new Date() : null,
+        publishedAt: data.status === "PUBLISHED" ? new Date() : null,
       },
       select: {
         id: true,
@@ -227,14 +224,14 @@ export async function POST(request: NextRequest) {
         message: "Page created successfully.",
         page,
       },
-      { status: 201 }
+      { status: 201 },
     );
   } catch (error) {
     console.error("Create page error:", error);
 
     return NextResponse.json(
       { success: false, message: "Unable to create page." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

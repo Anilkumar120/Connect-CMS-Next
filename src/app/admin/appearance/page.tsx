@@ -24,8 +24,8 @@ export default function AppearancePage() {
     <div className={styles.page}>
       <header className={styles.heading}>
         <p>WEBSITE DESIGN</p>
-        <h1>Appearance</h1>
-        <span>Manage the shared design and navigation for public pages.</span>
+        <h1>Theme Builder</h1>
+        <span>Manage your site design, page layouts, header, footer and navigation from one place.</span>
       </header>
 
       <div className={styles.grid}>

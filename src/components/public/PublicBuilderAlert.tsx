@@ -15,6 +15,7 @@ type Props = {
   className?: string;
   title: string;
   message: string;
+  messageHtml?: string;
   alertType?: "info" | "success" | "warning" | "danger" | string;
   dismissible?: boolean;
   dismissIcon?: string;
@@ -43,6 +44,7 @@ export default function PublicBuilderAlert({
   className,
   title,
   message,
+  messageHtml,
   alertType = "info",
   dismissible = false,
   dismissIcon = "X",
@@ -108,9 +110,7 @@ export default function PublicBuilderAlert({
       <strong style={{ color: titleColor || undefined, fontSize: titleFontSize || undefined, fontWeight: titleFontWeight || undefined, textShadow: titleTextShadow || undefined }}>
         {title}
       </strong>
-      <p style={{ margin: "5px 0 0", color: descriptionColor || undefined, fontSize: descriptionFontSize || undefined, fontWeight: descriptionFontWeight || undefined, textShadow: descriptionTextShadow || undefined }}>
-        {message}
-      </p>
+      <div style={{ margin: "5px 0 0", color: descriptionColor || undefined, fontSize: descriptionFontSize || undefined, fontWeight: descriptionFontWeight || undefined, textShadow: descriptionTextShadow || undefined }} dangerouslySetInnerHTML={messageHtml !== undefined ? { __html: messageHtml } : undefined}>{messageHtml === undefined ? message : null}</div>
       {dismissible ? (
         <button
           type="button"
