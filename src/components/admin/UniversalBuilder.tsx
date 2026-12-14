@@ -1481,9 +1481,19 @@ function getCanvasFlexItemStyle(
     (widthValue && !isDefaultFullWidth) || style.flexBasis || Number(style.flexGrow || 0) > 0 || widthMode !== "default",
   );
 
-  if (parentDisplay === "flex" && parentDirection.startsWith("row") && !explicitSize) {
-    // Each sibling layout container receives the same flex basis. Two children
-    // become 50/50, three become 33/33/33, etc. Explicit width/flex overrides win.
+  // CONNECT_BUILDER_BLOCK_CHILDREN_FULL_WIDTH_V1
+  // Block parents stack every layout child at full width, even if the child
+  // previously had a saved 4/12, 20%, or other custom row width.
+  if (parentDisplay === "block") {
+    result.width = "100%";
+    result.flex = "0 1 100%";
+    result.flexGrow = 0;
+    result.flexShrink = 1;
+    result.flexBasis = "100%";
+    result.minWidth = "0";
+    result.maxWidth = "100%";
+  } else if (parentDisplay === "flex" && parentDirection.startsWith("row") && !explicitSize) {
+    // Auto siblings split the remaining row space equally. Explicit spans stay fixed.
     result.width = undefined;
     result.flex = "1 1 0%";
     result.flexGrow = 1;
@@ -1491,7 +1501,7 @@ function getCanvasFlexItemStyle(
     result.flexBasis = "0%";
     result.minWidth = "0";
     result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
-  } else if ((parentDisplay === "flex" && parentDirection.startsWith("column")) || parentDisplay === "grid" || parentDisplay === "block") {
+  } else if ((parentDisplay === "flex" && parentDirection.startsWith("column")) || parentDisplay === "grid") {
     if (!style.width && widthMode === "default") result.width = "100%";
     result.minWidth = constrainCanvasMinWidth(style.minWidth);
     result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
@@ -9905,21 +9915,36 @@ export default function UniversalBuilder({ target }: Props) {
       selectedParentDirection.startsWith("row");
     const isGridChild = Boolean(selectedParent) && selectedParentDisplay === "grid";
     const contentWidthMode = String(deviceProps.contentWidth || "boxed");
-    const usesContentWidth = (node.type === "section" || node.type === "container") && contentWidthMode !== "full";
+    // CONNECT_BUILDER_12_COLUMN_FLEX_WIDTHS_V1
+    // A Section/Container inside a Flex Row has two independent widths:
+    // its outer column width and its inner content max-width.
+    const usesContentWidth = !isFlexRowChild && !isGridChild &&
+      (node.type === "section" || node.type === "container") &&
+      contentWidthMode !== "full";
     const legacyGap = getResponsiveValue(node.styles.gap, device);
     const rowGapValue = getResponsiveValue(node.styles.rowGap, device) ?? legacyGap ?? "0px";
     const columnGapValue = getResponsiveValue(node.styles.columnGap, device) ?? legacyGap ?? "0px";
+    const storedLayoutWidth = String(getResponsiveValue(node.styles.width, device) || "").trim();
+    const storedLayoutWidthMode = getWidthMode(node.advanced?.widthMode, device);
+    const isDefaultRowWidth = storedLayoutWidth === "100%" && storedLayoutWidthMode === "default";
     const widthValue = usesContentWidth
       ? String(deviceProps.containerWidth || settings.containerWidth || "1200px")
-      : String(
-          getResponsiveValue(node.styles.width, device) ||
-            (isFlexRowChild && Number(getResponsiveValue(node.styles.flexGrow, device) || 0) > 0 ? "auto" : ""),
-        );
+      : isFlexRowChild && (!storedLayoutWidth || storedLayoutWidth.toLowerCase() === "auto" || isDefaultRowWidth)
+        ? "auto"
+        : storedLayoutWidth;
     const widthLabel = usesContentWidth
       ? "Content Width"
       : isFlexRowChild || isGridChild
         ? "Column Width"
         : "Width";
+    const columnWidthMatch = widthValue.match(/^(\d+(?:\.\d+)?)%$/);
+    const parsedColumnSpan = columnWidthMatch ? (Number(columnWidthMatch[1]) * 12) / 100 : 0;
+    const columnSpanValue = !isFlexRowChild || widthValue === "auto" || !widthValue
+      ? "auto"
+      : columnWidthMatch && parsedColumnSpan >= 1 && parsedColumnSpan <= 12 &&
+          Math.abs(parsedColumnSpan - Math.round(parsedColumnSpan)) < 0.02
+        ? String(Math.round(parsedColumnSpan))
+        : "custom";
 
     const updateLayoutWidth = (value: string) => {
       if (usesContentWidth) updateResponsiveProp("containerWidth", value);
@@ -10036,6 +10061,37 @@ export default function UniversalBuilder({ target }: Props) {
             placeholder={usesContentWidth ? "1200px" : isFlexRowChild || isGridChild ? "10% / 25% / auto" : "100%"}
             allowAuto={true}
           />
+          {isFlexRowChild ? (
+            <>
+              <SelectControl
+                label="12-Column Span"
+                value={columnSpanValue}
+                options={[
+                  { label: "Auto — fill remaining space", value: "auto" },
+                  ...Array.from({ length: 12 }, (_item, index) => {
+                    const span = index + 1;
+                    const percentage = Number(((span / 12) * 100).toFixed(2));
+                    return { label: `${span} / 12 columns (${percentage}%)`, value: String(span) };
+                  }),
+                  ...(columnSpanValue === "custom" ? [{ label: `Custom width (${widthValue})`, value: "custom" }] : []),
+                ]}
+                onChange={(value) => {
+                  if (value === "auto") {
+                    updateResponsiveStyle("width", "auto");
+                    return;
+                  }
+                  if (value === "custom") return;
+                  const span = Number(value);
+                  if (!Number.isInteger(span) || span < 1 || span > 12) return;
+                  const percentage = Number(((span / 12) * 100).toFixed(4));
+                  updateResponsiveStyle("width", `${percentage}%`);
+                }}
+              />
+              <p style={{ margin: "-4px 0 8px", color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
+                Auto shares the unused columns. Example: 4/12 + Auto = 4/12 + 8/12. Use Column Width above for custom values such as 20% or 40%.
+              </p>
+            </>
+          ) : null}
           <UnitControl
             key={`${node.id}-layout-height-${device}`}
             label="Height"

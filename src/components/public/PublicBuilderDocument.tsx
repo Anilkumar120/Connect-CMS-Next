@@ -601,6 +601,15 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
               );
             }
           }
+        } else if (display === "block") {
+          // CONNECT_PUBLIC_BUILDER_BLOCK_CHILDREN_FULL_WIDTH_V1
+          // Keep the public page identical to the editor when a parent uses Block display.
+          for (const child of children) {
+            if (!layoutTypes.has(child.type)) continue;
+            childRules.push(
+              `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-flex-grow:0;--builder-style-flex-shrink:1;--builder-style-flex-basis:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
+            );
+          }
         }
         if (childRules.length) {
           const selectorText = childRules.join("");
