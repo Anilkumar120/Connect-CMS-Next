@@ -48,7 +48,6 @@ export async function GET() {
         slug: true,
         parentId: true,
         status: true,
-        status: true,
       },
     });
 

@@ -65,6 +65,8 @@ const WIDTHS = [
   { label: "25%", value: 3 },
 ];
 
+const LABEL_VISIBILITY_UNSUPPORTED_TYPES = new Set(["hidden", "html", "divider", "page-break", "recaptcha", "recaptcha_v3", "honeypot"]);
+
 const DEFAULT_STYLES: Record<string, unknown> = {
   formBackground: "transparent",
   formMaxWidth: "100%",
@@ -170,6 +172,7 @@ function parseFields(value: unknown): EditableField[] {
       ...(raw as unknown as FormField),
       id: raw.id,
       label: typeof raw.label === "string" ? raw.label : "New Field",
+      showLabel: raw.showLabel !== false,
       type: raw.type,
       required: raw.required === true,
       placeholder: typeof raw.placeholder === "string" ? raw.placeholder : "",
@@ -435,6 +438,7 @@ export default function BuilderFormControls({
     const field: EditableField = {
       id: newId(),
       label,
+      showLabel: true,
       type,
       required: false,
       placeholder: "",
@@ -735,6 +739,16 @@ export default function BuilderFormControls({
                     <div className={styles.controlGrid}>
                       <SelectField label="Type" value={selectedField.type} onChange={(value) => patchField(selectedField.id, { type: value })} options={fieldOptions} />
                       <TextField label="Label" value={selectedField.label} onChange={(value) => patchField(selectedField.id, { label: value })} />
+                       {!LABEL_VISIBILITY_UNSUPPORTED_TYPES.has(selectedField.type) ? (
+                         <label className={styles.checkControl}>
+                           <input
+                             type="checkbox"
+                             checked={selectedField.showLabel !== false}
+                             onChange={(event) => patchField(selectedField.id, { showLabel: event.target.checked })}
+                           />
+                           <span>Show Label</span>
+                         </label>
+                       ) : null}
                       <TextField label="Placeholder" value={selectedField.placeholder} onChange={(value) => patchField(selectedField.id, { placeholder: value })} />
                       <SelectField label="Column Width" value={String(selectedField.columnWidth || 12)} onChange={(value) => patchField(selectedField.id, { columnWidth: Number(value) })} options={WIDTHS.map((item) => ({ label: item.label, value: String(item.value) }))} />
                       <SelectField label="Tablet Column Width" value={String(selectedField.columnWidthTablet ?? "inherit")} onChange={(value) => patchField(selectedField.id, { columnWidthTablet: value === "inherit" ? undefined : Number(value) })} options={[{ label: "Inherit Desktop", value: "inherit" }, ...WIDTHS.map((item) => ({ label: item.label, value: String(item.value) }))]} />

@@ -2,6 +2,8 @@
 export type FormField = {
   id: string;
   label: string;
+  /** Whether the field label is rendered visually. Existing fields default to visible. */
+  showLabel?: boolean;
   type: string;
   required?: boolean;
   placeholder?: string;
@@ -132,14 +134,15 @@ export function getFormFields(value: unknown): FormField[] {
 
       return (
         typeof item.id === "string" &&
-        typeof item.label === "string" &&
+        (typeof item.label === "string" || item.label === undefined) &&
         typeof item.type === "string" &&
         FORM_FIELD_TYPES.includes(item.type as FormFieldType)
       );
     })
     .map((field) => ({
       id: field.id as string,
-      label: field.label as string,
+      label: typeof field.label === "string" ? field.label : "",
+      showLabel: field.showLabel !== false,
       type: field.type as string,
       required:
         typeof field.required === "boolean"

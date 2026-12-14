@@ -309,7 +309,7 @@ export default function PublicForm({
   };
 
   const labelStyle: CSSProperties = {
-    display: showLabels ? "block" : "none",
+    display: "block",
     marginBottom: labelSpacing,
     fontWeight: labelFontWeight,
     fontSize: labelFontSize,
@@ -407,20 +407,21 @@ export default function PublicForm({
   function validateCurrentStep(): boolean {
     const currentFields = fields.filter((field) => field.type !== "page-break" && field.type !== "hidden" && (fieldSteps.get(field.id) ?? 0) === activeStep);
     for (const field of currentFields) {
+      const fieldDisplayName = field.label.trim() || field.placeholder?.trim() || "This field";
       if (!field.required) continue;
       if (field.type === "checkbox" && (field.options ?? []).length > 0) {
         const selected = values[field.id];
         if (!Array.isArray(selected) || selected.length === 0) {
-          setError(`${field.label} is required.`);
+          setError(`${fieldDisplayName} is required.`);
           return false;
         }
       }
       if (["consent", "acceptance"].includes(field.type) && values[field.id] !== true) {
-        setError(`${field.label} is required.`);
+        setError(`${fieldDisplayName} is required.`);
         return false;
       }
       if (["file", "image", "upload"].includes(field.type) && !(files[field.id]?.length)) {
-        setError(`${field.label} is required.`);
+        setError(`${fieldDisplayName} is required.`);
         return false;
       }
     }
@@ -446,7 +447,7 @@ export default function PublicForm({
         const validCities = field.options ?? [];
 
         if (!validCities.includes(selectedCity)) {
-          setError(`Please select a valid ${field.label}.`);
+          setError(`Please select a valid ${field.label.trim() || field.placeholder?.trim() || "city"}.`);
           return;
         }
       }
@@ -635,6 +636,8 @@ export default function PublicForm({
         <div className="public-form-fields-grid" style={fieldContainerStyle}>
           {visibleFields.map((field) => {
             const options = field.options ?? [];
+            const fieldAccessibleLabel = field.label.trim() || field.placeholder?.trim() || "Form field";
+            const shouldShowFieldLabel = showLabels && field.showLabel !== false && Boolean(field.label.trim());
 
             if (field.type === "hidden") {
               return (
@@ -729,20 +732,17 @@ export default function PublicForm({
               name: field.id,
               placeholder: field.placeholder,
               style: inputStyle,
-              "aria-label": field.label,
+              "aria-label": fieldAccessibleLabel,
             };
 
             return (
               <div key={field.id} className={`public-form-field ${String(field.cssClass || "").split(/\s+/).filter((part) => /^[a-zA-Z_][a-zA-Z0-9_-]{0,60}$/.test(part)).join(" ")}`} style={fieldGridStyle(field.id)}>
-                <label
-                  htmlFor={field.id}
-                  style={labelStyle}
-                >
-                  {field.label}
-                  {field.required && showRequiredMark && (
-                    <span aria-hidden="true"> *</span>
-                  )}
-                </label>
+                {shouldShowFieldLabel ? (
+                  <label htmlFor={field.id} style={labelStyle}>
+                    {field.label}
+                    {field.required && showRequiredMark ? <span aria-hidden="true"> *</span> : null}
+                  </label>
+                ) : null}
                 {field.helpText ? <small style={{ display: "block", margin: "-2px 0 7px", color: "#667085", fontSize: 12, lineHeight: 1.45 }}>{field.helpText}</small> : null}
 
                 {/* Text fields */}
@@ -958,7 +958,7 @@ export default function PublicForm({
                       <div
                         id={`${field.id}-city-options`}
                         role="listbox"
-                        aria-label={`${field.label} options`}
+                        aria-label={`${fieldAccessibleLabel} options`}
                         style={{
                           position: "absolute",
                           top: "calc(100% + 4px)",
@@ -1110,7 +1110,7 @@ export default function PublicForm({
                 ) && (
                   <div
                     role="radiogroup"
-                    aria-label={field.label}
+                    aria-label={fieldAccessibleLabel}
                     style={{
                       display: "grid",
                       gap: 9,
@@ -1144,7 +1144,7 @@ export default function PublicForm({
 
                 {/* Checkbox: multiple choices when options are provided; otherwise a single toggle. */}
                 {field.type === "checkbox" && (options.length > 0 ? (
-                  <div role="group" aria-label={field.label} style={{ display: "grid", gap: 8 }}>
+                  <div role="group" aria-label={fieldAccessibleLabel} style={{ display: "grid", gap: 8 }}>
                     {options.map((option) => {
                       const selected = Array.isArray(values[field.id]) ? values[field.id] as string[] : [];
                       return (
@@ -1199,7 +1199,7 @@ export default function PublicForm({
                 {field.type === "rating" && (
                   <div
                     role="radiogroup"
-                    aria-label={field.label}
+                    aria-label={fieldAccessibleLabel}
                     style={{
                       display: "flex",
                       gap: 14,
@@ -1279,7 +1279,7 @@ export default function PublicForm({
                       const maximumBytes = (typeof field.maxFileSize === "number" ? Math.max(1, Math.min(10, field.maxFileSize)) : 10) * 1024 * 1024;
                       const oversizedFile = selectedFiles.find((file) => file.size > maximumBytes);
                       if (oversizedFile) {
-                        setError(`${field.label}: ${field.maxFileSize || 10} MB maximum file size.`);
+                        setError(`${fieldAccessibleLabel}: ${field.maxFileSize || 10} MB maximum file size.`);
                         event.currentTarget.value = "";
                         setFiles((current) => ({ ...current, [field.id]: [] }));
                         return;
