@@ -14,6 +14,7 @@ import {
   type ChangeEvent,
   type CSSProperties,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import {
@@ -1210,8 +1211,9 @@ function getContainerChildrenStyle(
 ): CSSProperties {
   const style = getNodeInlineStyle(node, device);
   const childrenStyle: CSSProperties = {
-    display: style.display,
-    flexDirection: style.flexDirection,
+    // CONNECT_BUILDER_LAYOUT_DEFAULT_FLOW_V1
+    display: style.display || (node.type === "grid" ? "grid" : "flex"),
+    flexDirection: style.flexDirection || (node.type === "row" ? "row" : "column"),
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     alignContent: style.alignContent,
@@ -1227,7 +1229,7 @@ function getContainerChildrenStyle(
   };
 
   const responsiveProps = resolveBuilderProps(node.props, device);
-  if (style.display === "grid" && !childrenStyle.gridTemplateColumns) {
+  if (childrenStyle.display === "grid" && !childrenStyle.gridTemplateColumns) {
     const childCount = Math.max(1, Math.min(6, node.children?.length || 2));
     childrenStyle.gridTemplateColumns = `repeat(${childCount}, minmax(0, 1fr))`;
   }
@@ -1253,6 +1255,17 @@ function getContainerPreviewStyle(
   style.minWidth = constrainCanvasMinWidth(style.minWidth);
   style.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
   style.boxSizing = "border-box";
+  // CONNECT_WIDGET_FLEX_DISPLAY_PARITY_V1
+  // Flex alignment/gap controls need a flex formatting context on ordinary widgets too.
+  if (
+    !LAYOUT_TYPES.has(node.type) &&
+    !style.display &&
+    [style.flexDirection, style.justifyContent, style.alignItems, style.alignContent, style.flexWrap, style.gap, style.rowGap, style.columnGap]
+      .some((value) => value !== undefined && value !== null && value !== "")
+  ) {
+    style.display = "flex";
+  }
+
   return style;
 }
 
@@ -1438,12 +1451,88 @@ function getCanvasHeightIndicator(
       : null,
   };
 }
+function getGapAdjustedFlexBasis(
+  parentNode: BuilderNode,
+  device: BuilderDevice,
+  parentStyle: CSSProperties,
+  basisValue: string,
+): string | null {
+  const basisMatch = basisValue.trim().match(/^(\d+(?:\.\d+)?)%$/);
+  if (!basisMatch) return null;
+
+  // A wrapped Flex row has different gaps on each line, so use normal Flex
+  // shrinking there. The exact percentage math applies to a single row.
+  if (String(parentStyle.flexWrap || "nowrap") !== "nowrap") return null;
+
+  const flowSiblings = (parentNode.children || []).filter((sibling) => {
+    if (sibling.enabled === false) return false;
+    return getNodeInlineStyle(sibling, device).display !== "none";
+  });
+  const gapText = String(parentStyle.columnGap || parentStyle.gap || "0px").trim();
+  const gapMatch = gapText.match(/^(-?(?:\d+\.?\d*|\.\d+))(px|rem|em|vw|vh|%)$/i);
+  if (!gapMatch) return null;
+
+  // Only use fixed percentage bases when all explicit percentages fit inside
+  // the row. An over-constrained row keeps the browser's normal shrink rules.
+  const totalExplicitPercent = flowSiblings.reduce((total, sibling) => {
+    const siblingStyle = getNodeInlineStyle(sibling, device);
+    const siblingMode = getWidthMode(sibling.advanced?.widthMode, device);
+    const siblingWidth = String(siblingStyle.width || "").trim();
+    const siblingBasis = String(siblingStyle.flexBasis || "").trim();
+    const siblingIsAuto = !siblingWidth || siblingWidth.toLowerCase() === "auto";
+    const siblingDefaultFull = siblingWidth === "100%" && siblingMode === "default";
+    const siblingHasExplicitWidth =
+      (!siblingIsAuto && !siblingDefaultFull) ||
+      (siblingMode === "custom" && !siblingIsAuto) ||
+      siblingMode === "full" ||
+      siblingMode === "inline";
+    const siblingHasExplicitBasis = Boolean(
+      siblingBasis && siblingBasis !== "0%" && siblingBasis.toLowerCase() !== "auto",
+    );
+    const siblingCandidate = siblingHasExplicitBasis
+      ? siblingBasis
+      : siblingHasExplicitWidth
+        ? siblingWidth
+        : "";
+    const match = siblingCandidate.match(/^(\d+(?:\.\d+)?)%$/);
+    return total + (match ? Number(match[1]) : 0);
+  }, 0);
+
+  if (totalExplicitPercent > 100.001) return null;
+
+  const percentage = Number(basisMatch[1]);
+  const gapNumber = Number(gapMatch[1]);
+  const totalGap = Math.max(0, gapNumber) * Math.max(0, flowSiblings.length - 1);
+  const reduction = totalGap * percentage / 100;
+  if (reduction <= 0.00001) return String(percentage) + "%";
+
+  const cleanReduction = Number(reduction.toFixed(4)).toString();
+  return "calc(" + percentage + "% - " + cleanReduction + gapMatch[2] + ")";
+}
+
+
+
 function getCanvasFlexItemStyle(
   node: BuilderNode,
   device: BuilderDevice,
   parentNode?: BuilderNode | null,
 ): CSSProperties {
   const style = getNodeInlineStyle(node, device);
+  const widthMode = getWidthMode(node.advanced?.widthMode, device);
+  const widthValue = String(style.width || "").trim();
+  const basisValue = String(style.flexBasis || "").trim();
+  const isAutoWidth = !widthValue || widthValue.toLowerCase() === "auto";
+  const isDefaultFullWidth = widthValue === "100%" && widthMode === "default";
+  const hasExplicitWidth = Boolean(
+    (!isAutoWidth && !isDefaultFullWidth) ||
+    (widthMode === "custom" && !isAutoWidth) ||
+    widthMode === "full" ||
+    widthMode === "inline",
+  );
+  const hasExplicitBasis = Boolean(
+    basisValue && basisValue !== "0%" && basisValue.toLowerCase() !== "auto",
+  );
+  const hasExplicitSize = hasExplicitWidth || hasExplicitBasis;
   const result: CSSProperties = {
     width: style.width,
     minWidth: constrainCanvasMinWidth(style.minWidth),
@@ -1456,8 +1545,6 @@ function getCanvasFlexItemStyle(
     boxSizing: "border-box",
   };
 
-  // Sticky is applied to the sortable outer node so it can remain at the
-  // top of the canvas scrollport while the sample page content moves below.
   if (style.position === "sticky") {
     result.position = "sticky";
     result.top = style.top ?? "0px";
@@ -1466,50 +1553,78 @@ function getCanvasFlexItemStyle(
     result.alignSelf = "stretch";
   }
 
-  if (!parentNode || !LAYOUT_TYPES.has(node.type)) return result;
+  if (!parentNode) return result;
 
   const parentStyle = getNodeInlineStyle(parentNode, device);
   const parentDisplay = String(parentStyle.display || "flex");
-  const parentDirection = String(parentStyle.flexDirection || (parentNode.type === "row" ? "row" : "column"));
-  const widthMode = getWidthMode(node.advanced?.widthMode, device);
-  const widthValue = String(style.width || "").trim();
-  // New and old Builder nodes commonly carry a default width:100%. Treat that
-  // default as fluid in a flex row; an intentional custom width should use the
-  // Custom width mode or an explicit flex basis/grow value.
-  const isDefaultFullWidth = widthValue === "100%" && widthMode === "default";
-  const explicitSize = Boolean(
-    (widthValue && !isDefaultFullWidth) || style.flexBasis || Number(style.flexGrow || 0) > 0 || widthMode !== "default",
+  const parentDirection = String(
+    parentStyle.flexDirection || (parentNode.type === "row" ? "row" : "column"),
   );
+  const isLayoutChild = LAYOUT_TYPES.has(node.type);
 
-  // CONNECT_BUILDER_BLOCK_CHILDREN_FULL_WIDTH_V1
-  // Block parents stack every layout child at full width, even if the child
-  // previously had a saved 4/12, 20%, or other custom row width.
+  // CONNECT_BUILDER_PERCENT_FLEX_BASIS_V1
+  // The percentage width is calculated against the usable Row width after
+  // reserving all gaps. This prevents 25% + 75% + gap from overflowing/shrinking.
+  if (parentDisplay === "flex" && parentDirection.startsWith("row") && isLayoutChild) {
+    if (hasExplicitSize) {
+      const basis = hasExplicitBasis ? basisValue : widthValue;
+      const gapAdjustedBasis = getGapAdjustedFlexBasis(parentNode, device, parentStyle, basis);
+      const flexBasis = gapAdjustedBasis || basis;
+      const flexShrink = gapAdjustedBasis !== null ? 0 : Number(style.flexShrink ?? 1);
+      result.width = undefined;
+      result.flexBasis = flexBasis;
+      result.flexGrow = 0;
+      result.flexShrink = Number.isFinite(flexShrink) && flexShrink >= 0 ? flexShrink : 1;
+      result.minWidth = constrainCanvasMinWidth(style.minWidth);
+      result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+    } else {
+      const grow = Number(style.flexGrow);
+      const shrink = Number(style.flexShrink);
+      result.width = undefined;
+      result.flexBasis = basisValue && basisValue.toLowerCase() !== "auto" ? basisValue : "0%";
+      result.flexGrow = Number.isFinite(grow) && grow >= 0 && style.flexGrow !== undefined ? grow : 1;
+      result.flexShrink = Number.isFinite(shrink) && shrink >= 0 && style.flexShrink !== undefined ? shrink : 1;
+      result.minWidth = "0";
+      result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+    }
+    return result;
+  }
+
+  // Block stacks all child boxes. Default widgets stretch as well; explicitly
+  // configured widget widths continue to be respected.
   if (parentDisplay === "block") {
-    result.width = "100%";
-    result.flex = "0 1 100%";
-    result.flexGrow = 0;
-    result.flexShrink = 1;
-    result.flexBasis = "100%";
-    result.minWidth = "0";
-    result.maxWidth = "100%";
-  } else if (parentDisplay === "flex" && parentDirection.startsWith("row") && !explicitSize) {
-    // Auto siblings split the remaining row space equally. Explicit spans stay fixed.
-    result.width = undefined;
-    result.flex = "1 1 0%";
-    result.flexGrow = 1;
-    result.flexShrink = 1;
-    result.flexBasis = "0%";
-    result.minWidth = "0";
-    result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
-  } else if ((parentDisplay === "flex" && parentDirection.startsWith("column")) || parentDisplay === "grid") {
-    if (!style.width && widthMode === "default") result.width = "100%";
-    result.minWidth = constrainCanvasMinWidth(style.minWidth);
-    result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+    if (isLayoutChild || !hasExplicitSize) {
+      result.width = "100%";
+      result.flexGrow = isLayoutChild ? 0 : style.flexGrow;
+      result.flexShrink = isLayoutChild ? 1 : style.flexShrink;
+      result.flexBasis = isLayoutChild ? "100%" : style.flexBasis;
+      result.minWidth = "0";
+      result.maxWidth = "100%";
+      result.alignSelf = "stretch";
+    }
+    return result;
+  }
+
+  // Flex Column and Grid stretch default child Containers/widgets to the parent.
+  if (
+    (parentDisplay === "flex" && parentDirection.startsWith("column")) ||
+    parentDisplay === "grid"
+  ) {
+    if (!hasExplicitSize) {
+      result.width = "100%";
+      result.minWidth = "0";
+      result.maxWidth = "100%";
+      result.alignSelf = "stretch";
+      if (parentDisplay === "flex") {
+        result.flexGrow = 0;
+        result.flexShrink = 1;
+        result.flexBasis = "auto";
+      }
+    }
   }
 
   return result;
 }
-
 function constrainCanvasMaxWidth(value: CSSProperties["maxWidth"]): CSSProperties["maxWidth"] {
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
     return `min(100%, ${value}px)`;
@@ -4776,6 +4891,7 @@ function SortableCanvasNode({
   onContextMenu,
   onAddLayout,
   onDelete,
+  onResizeContainers,
 }: {
   node: BuilderNode;
   selectedId: string | null;
@@ -4786,6 +4902,7 @@ function SortableCanvasNode({
   onContextMenu: (id: string, x: number, y: number) => void;
   onAddLayout: (parentId: string) => void;
   onDelete: (id: string) => void;
+  onResizeContainers: (parentId: string, firstId: string, secondId: string, firstPercent: number, secondPercent: number) => void;
 }) {
   const locked = Boolean(node.locked || node.advanced?.locked);
   const sortable = useSortable({
@@ -4797,7 +4914,131 @@ function SortableCanvasNode({
   const [layoutHovered, setLayoutHovered] = useState(false);
   const children = node.children || [];
   const isLayout = LAYOUT_TYPES.has(node.type);
-  const deviceStyles = resolveBuilderStyles(node.styles, device);
+  const parentResizeStyle = parentNode ? getNodeInlineStyle(parentNode, device) : null;
+  const parentResizeDirection = String(
+    parentResizeStyle?.flexDirection || (parentNode?.type === "row" ? "row" : "column"),
+  );
+  const parentResizeDisplay = String(parentResizeStyle?.display || "flex");
+  const nodeIndexInParent = parentNode?.children?.findIndex((child) => child.id === node.id) ?? -1;
+  const nextContainerSibling = nodeIndexInParent >= 0 ? parentNode?.children?.[nodeIndexInParent + 1] : undefined;
+  const canResizeContainer = Boolean(
+    node.type === "container" &&
+    !locked &&
+    parentNode &&
+    !parentNode.locked &&
+    !parentNode.advanced?.locked &&
+    parentResizeDisplay === "flex" &&
+    parentResizeDirection.startsWith("row") &&
+    nextContainerSibling?.type === "container" &&
+    !nextContainerSibling.locked &&
+    !nextContainerSibling.advanced?.locked,
+  );
+  const containerResizeState = useRef<{
+    pointerId: number;
+    startX: number;
+    availableWidth: number;
+    firstWidth: number;
+    totalWidth: number;
+    firstElement: HTMLElement;
+    secondElement: HTMLElement;
+    firstStyle: string | null;
+    secondStyle: string | null;
+    reverse: boolean;
+  } | null>(null);
+
+  const beginContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!canResizeContainer || !parentNode) return;
+    const firstElement = event.currentTarget.closest<HTMLElement>("[data-builder-node-id]");
+    const secondElement = firstElement?.nextElementSibling as HTMLElement | null;
+    if (
+      !firstElement ||
+      !secondElement ||
+      secondElement.dataset.builderNodeType !== "container" ||
+      secondElement.dataset.builderNodeId !== nextContainerSibling?.id
+    ) return;
+    const parentElement = firstElement.parentElement;
+    if (!parentElement) return;
+    const firstRect = firstElement.getBoundingClientRect();
+    const secondRect = secondElement.getBoundingClientRect();
+    const computedParentStyle = window.getComputedStyle(parentElement);
+    const paddingLeft = Number.parseFloat(computedParentStyle.paddingLeft) || 0;
+    const paddingRight = Number.parseFloat(computedParentStyle.paddingRight) || 0;
+    const contentWidth = parentElement.clientWidth - paddingLeft - paddingRight;
+    const columnGap = Number.parseFloat(computedParentStyle.columnGap || computedParentStyle.gap || "0") || 0;
+    const visibleFlowItems = Array.from(parentElement.children).filter((item) =>
+      window.getComputedStyle(item as HTMLElement).display !== "none",
+    ).length;
+    const availableWidth = contentWidth - columnGap * Math.max(0, visibleFlowItems - 1);
+    const totalWidth = firstRect.width + secondRect.width;
+    if (availableWidth <= 0 || totalWidth <= 80) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Continue without capture if the browser does not allow it.
+    }
+    containerResizeState.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      availableWidth,
+      firstWidth: firstRect.width,
+      totalWidth,
+      firstElement,
+      secondElement,
+      firstStyle: firstElement.getAttribute("style"),
+      secondStyle: secondElement.getAttribute("style"),
+      reverse: parentResizeDirection === "row-reverse",
+    };
+  };
+
+  const moveContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = containerResizeState.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rawDelta = event.clientX - current.startX;
+    const delta = current.reverse ? -rawDelta : rawDelta;
+    const minimum = Math.min(64, current.totalWidth / 3);
+    const firstWidth = Math.max(minimum, Math.min(current.totalWidth - minimum, current.firstWidth + delta));
+    const secondWidth = current.totalWidth - firstWidth;
+    current.firstElement.style.width = `${firstWidth}px`;
+    current.firstElement.style.flex = `0 0 ${firstWidth}px`;
+    current.secondElement.style.width = `${secondWidth}px`;
+    current.secondElement.style.flex = `0 0 ${secondWidth}px`;
+  };
+
+  const restoreContainerResize = (current: NonNullable<typeof containerResizeState.current>) => {
+    if (current.firstStyle === null) current.firstElement.removeAttribute("style");
+    else current.firstElement.setAttribute("style", current.firstStyle);
+    if (current.secondStyle === null) current.secondElement.removeAttribute("style");
+    else current.secondElement.setAttribute("style", current.secondStyle);
+  };
+
+  const finishContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = containerResizeState.current;
+    if (!current || current.pointerId !== event.pointerId || !parentNode) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const firstPercent = current.firstElement.getBoundingClientRect().width / current.availableWidth * 100;
+    const secondPercent = current.secondElement.getBoundingClientRect().width / current.availableWidth * 100;
+    restoreContainerResize(current);
+    containerResizeState.current = null;
+    onResizeContainers(parentNode.id, node.id, nextContainerSibling?.id || "", firstPercent, secondPercent);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // The browser may already have released capture.
+    }
+  };
+
+  const cancelContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = containerResizeState.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    restoreContainerResize(current);
+    containerResizeState.current = null;
+  };  const deviceStyles = resolveBuilderStyles(node.styles, device);
   const layoutDisplay =
     getResponsiveValue(deviceStyles.display, device) ||
     (node.type === "grid" ? "grid" : "flex");
@@ -4848,6 +5089,7 @@ function SortableCanvasNode({
       {...(!isLayout ? sortable.listeners : {})}
 
       data-builder-node-type={node.type}
+      data-builder-node-id={node.id}
       className={`${styles.canvasNode} ${
         selected ? styles.canvasNodeSelected : ""
       } ${sortable.isDragging ? styles.canvasNodeDragging : ""}`}
@@ -4948,6 +5190,21 @@ function SortableCanvasNode({
           <LucideIcons.Pencil size={14} aria-hidden="true" />
         </button>
       )}
+      {canResizeContainer ? (
+        <button
+          type="button"
+          className={`${styles.containerResizeHandle}${parentResizeDirection === "row-reverse" ? ` ${styles.containerResizeHandleReverse}` : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Resize ${node.label || "Container"} width`}
+          title="Drag to resize this Container"
+          onPointerDown={beginContainerResize}
+          onPointerMove={moveContainerResize}
+          onPointerUp={finishContainerResize}
+          onPointerCancel={cancelContainerResize}
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
+        />
+      ) : null}
       {isLayout ? (
         <div
           className={node.type === "section" ? styles.previewSection : styles.nodePreview}
@@ -4995,6 +5252,7 @@ function SortableCanvasNode({
                       onContextMenu={onContextMenu}
                       onAddLayout={onAddLayout}
                       onDelete={onDelete}
+                      onResizeContainers={onResizeContainers}
                     />
                   ))}
                 </div>
@@ -5498,6 +5756,71 @@ export default function UniversalBuilder({ target }: Props) {
       setHistoryIndex((index) => index + 1);
     },
     [historyIndex],
+  );
+
+  const resizeContainerPair = useCallback(
+    (
+      parentId: string,
+      firstId: string,
+      secondId: string,
+      firstPercent: number,
+      secondPercent: number,
+    ) => {
+      const parent = findNode(layout.root, parentId);
+      const parentChildren = parent?.children || [];
+      if (
+        !parent ||
+        !parentChildren.some((child) => child.id === firstId && child.type === "container") ||
+        !parentChildren.some((child) => child.id === secondId && child.type === "container")
+      ) return;
+
+      const updateWidth = (child: BuilderNode, percentage: number): BuilderNode => {
+        const width = `${Number(Math.max(1, Math.min(99, percentage)).toFixed(3))}%`;
+        const nextStyles = { ...child.styles };
+        const setForDevice = (key: "width" | "flexBasis" | "flexGrow" | "flexShrink", value: string) => {
+          const currentValue = nextStyles[key];
+          const current = currentValue && typeof currentValue === "object" && !Array.isArray(currentValue)
+            ? { ...currentValue }
+            : currentValue !== undefined && currentValue !== null
+              ? { desktop: currentValue }
+              : {};
+          (nextStyles as unknown as Record<string, unknown>)[key] = { ...current, [device]: value };
+        };
+        setForDevice("width", width);
+        setForDevice("flexBasis", width);
+        setForDevice("flexGrow", "0");
+        setForDevice("flexShrink", "1");
+
+        const currentMode = child.advanced?.widthMode;
+        const responsiveMode = typeof currentMode === "string"
+          ? { desktop: currentMode }
+          : currentMode && typeof currentMode === "object"
+            ? { ...currentMode }
+            : {};
+        return {
+          ...child,
+          styles: nextStyles,
+          advanced: {
+            ...(child.advanced || {}),
+            widthMode: {
+              ...responsiveMode,
+              [device]: "custom",
+            } as NonNullable<BuilderNode["advanced"]>["widthMode"],
+          },
+        };
+      };
+
+      const nextRoot = updateTree(layout.root, parentId, (parentNode) => ({
+        ...parentNode,
+        children: (parentNode.children || []).map((child) => {
+          if (child.id === firstId && child.type === "container") return updateWidth(child, firstPercent);
+          if (child.id === secondId && child.type === "container") return updateWidth(child, secondPercent);
+          return child;
+        }),
+      }));
+      commitRoot(nextRoot);
+    },
+    [commitRoot, device, layout.root],
   );
 
   const undo = () => {
@@ -9935,17 +10258,8 @@ export default function UniversalBuilder({ target }: Props) {
     const widthLabel = usesContentWidth
       ? "Content Width"
       : isFlexRowChild || isGridChild
-        ? "Column Width"
+        ? "Width"
         : "Width";
-    const columnWidthMatch = widthValue.match(/^(\d+(?:\.\d+)?)%$/);
-    const parsedColumnSpan = columnWidthMatch ? (Number(columnWidthMatch[1]) * 12) / 100 : 0;
-    const columnSpanValue = !isFlexRowChild || widthValue === "auto" || !widthValue
-      ? "auto"
-      : columnWidthMatch && parsedColumnSpan >= 1 && parsedColumnSpan <= 12 &&
-          Math.abs(parsedColumnSpan - Math.round(parsedColumnSpan)) < 0.02
-        ? String(Math.round(parsedColumnSpan))
-        : "custom";
-
     const updateLayoutWidth = (value: string) => {
       if (usesContentWidth) updateResponsiveProp("containerWidth", value);
       else updateResponsiveStyle("width", value);
@@ -10058,40 +10372,10 @@ export default function UniversalBuilder({ target }: Props) {
             label={widthLabel}
             value={widthValue}
             onChange={updateLayoutWidth}
-            placeholder={usesContentWidth ? "1200px" : isFlexRowChild || isGridChild ? "10% / 25% / auto" : "100%"}
+            placeholder={usesContentWidth ? "1200px" : isFlexRowChild || isGridChild ? "25% / 40% / auto" : "100%"}
             allowAuto={true}
           />
-          {isFlexRowChild ? (
-            <>
-              <SelectControl
-                label="12-Column Span"
-                value={columnSpanValue}
-                options={[
-                  { label: "Auto — fill remaining space", value: "auto" },
-                  ...Array.from({ length: 12 }, (_item, index) => {
-                    const span = index + 1;
-                    const percentage = Number(((span / 12) * 100).toFixed(2));
-                    return { label: `${span} / 12 columns (${percentage}%)`, value: String(span) };
-                  }),
-                  ...(columnSpanValue === "custom" ? [{ label: `Custom width (${widthValue})`, value: "custom" }] : []),
-                ]}
-                onChange={(value) => {
-                  if (value === "auto") {
-                    updateResponsiveStyle("width", "auto");
-                    return;
-                  }
-                  if (value === "custom") return;
-                  const span = Number(value);
-                  if (!Number.isInteger(span) || span < 1 || span > 12) return;
-                  const percentage = Number(((span / 12) * 100).toFixed(4));
-                  updateResponsiveStyle("width", `${percentage}%`);
-                }}
-              />
-              <p style={{ margin: "-4px 0 8px", color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
-                Auto shares the unused columns. Example: 4/12 + Auto = 4/12 + 8/12. Use Column Width above for custom values such as 20% or 40%.
-              </p>
-            </>
-          ) : null}
+          
           <UnitControl
             key={`${node.id}-layout-height-${device}`}
             label="Height"
@@ -10150,7 +10434,7 @@ export default function UniversalBuilder({ target }: Props) {
           {selectedDisplay === "flex" && selectedDirection.startsWith("row") && directLayoutChildren.length > 1 ? (
             <div className={styles.layoutDistributionTools}>
               <button type="button" onClick={distributeSelectedChildrenEqually}>Equal widths</button>
-              <p>Equalize all direct containers, or select an individual child and set its Column Width.</p>
+              <p>Equalize all direct containers, or select an individual Container and set its Width.</p>
             </div>
           ) : null}
 
@@ -12993,6 +13277,7 @@ export default function UniversalBuilder({ target }: Props) {
                           );
                         }}
                         onDelete={deleteNode}
+                          
                         onDuplicate={duplicateNode}
                         onToggleEnabled={toggleNodeEnabled}
                         onToggleLocked={toggleNodeLocked}
@@ -13220,7 +13505,7 @@ export default function UniversalBuilder({ target }: Props) {
                           }}
                           onContextMenu={openNodeContextMenu}
                           onAddLayout={openNestedLayoutPicker}
-                          onDelete={deleteNode}
+                          onDelete={deleteNode} onResizeContainers={resizeContainerPair}
                         />
                       ))}
                     </SortableContext>

@@ -344,6 +344,18 @@ function nodeStyleForDevice(
     if (filters.length) put("filter", filters.join(" "));
   }
 
+  // CONNECT_PUBLIC_WIDGET_FLEX_DISPLAY_PARITY_V1
+  // Keep widget-level flex alignment and spacing controls active in published output.
+  const isLayoutNode = ["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type);
+  if (
+    !isLayoutNode &&
+    !style.display &&
+    [style.flexDirection, style.justifyContent, style.alignItems, style.alignContent, style.flexWrap, style.gap, style.rowGap, style.columnGap]
+      .some((value) => value !== undefined && value !== null && value !== "")
+  ) {
+    style.display = "flex";
+  }
+
   return style as CSSProperties;
 }
 
@@ -402,6 +414,11 @@ function nodeStyle(node: BuilderNode): CSSProperties {
   keys.add("flexBasis");
   keys.add("maxWidth");
   keys.add("minWidth");
+  // Public View: do not emit saved flex-basis for individual widgets.
+  // Container and other layout nodes retain their existing flex sizing.
+  if (!["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
+    keys.delete("flexBasis");
+  }
   for (const key of keys) {
     if (key === "gap" && ["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
       continue;
@@ -535,8 +552,57 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         // Explicit width / flex sizing remains authoritative.
         const childRules: string[] = [];
         if (display === "flex" && direction.startsWith("row")) {
+          const getGapAdjustedFlexBasis = (basisCandidate: string): string | null => {
+            const basisMatch = basisCandidate.trim().match(/^(\d+(?:\.\d+)?)%$/);
+            if (!basisMatch) return null;
+            if (String(responsive(style.flexWrap, device) || "nowrap") !== "nowrap") return null;
+
+            const flowChildren = children.filter((sibling) => {
+              if (sibling.enabled === false) return false;
+              return responsive(resolveBuilderStyles(sibling.styles, device).display, device) !== "none";
+            });
+            const gapText = String(
+              responsive(style.columnGap, device) || responsive(style.gap, device) || "0px",
+            ).trim();
+            const gapMatch = gapText.match(/^(-?(?:\d+\.?\d*|\.\d+))(px|rem|em|vw|vh|%)$/i);
+            if (!gapMatch) return null;
+
+            const totalExplicitPercent = flowChildren.reduce((total, sibling) => {
+              const siblingStyle = resolveBuilderStyles(sibling.styles, device);
+              const siblingWidthMode = sibling.advanced?.widthMode;
+              const siblingMode = typeof siblingWidthMode === "string"
+                ? siblingWidthMode
+                : siblingWidthMode?.[device] ?? siblingWidthMode?.desktop ?? "default";
+              const siblingWidth = String(responsive(siblingStyle.width, device) || "").trim();
+              const siblingBasis = String(responsive(siblingStyle.flexBasis, device) || "").trim();
+              const siblingIsAuto = !siblingWidth || siblingWidth.toLowerCase() === "auto";
+              const siblingDefaultFull = siblingWidth === "100%" && siblingMode === "default";
+              const siblingHasExplicitWidth =
+                (!siblingIsAuto && !siblingDefaultFull) ||
+                (siblingMode === "custom" && !siblingIsAuto) ||
+                siblingMode === "full" ||
+                siblingMode === "inline";
+              const siblingHasExplicitBasis = Boolean(
+                siblingBasis && siblingBasis !== "0%" && siblingBasis.toLowerCase() !== "auto",
+              );
+              const siblingCandidate = siblingHasExplicitBasis
+                ? siblingBasis
+                : siblingHasExplicitWidth
+                  ? siblingWidth
+                  : "";
+              const match = siblingCandidate.match(/^(\d+(?:\.\d+)?)%$/);
+              return total + (match ? Number(match[1]) : 0);
+            }, 0);
+            if (totalExplicitPercent > 100.001) return null;
+
+            const percentage = Number(basisMatch[1]);
+            const totalGap = Math.max(0, Number(gapMatch[1])) * Math.max(0, flowChildren.length - 1);
+            const reduction = totalGap * percentage / 100;
+            if (reduction <= 0.00001) return String(percentage) + "%";
+            return "calc(" + percentage + "% - " + Number(reduction.toFixed(4)) + gapMatch[2] + ")";
+          };
+          // CONNECT_PUBLIC_PERCENT_FLEX_BASIS_V1
           for (const child of children) {
-            if (!layoutTypes.has(child.type)) continue;
             const childStyle = resolveBuilderStyles(child.styles, device);
             const childWidthMode = child.advanced?.widthMode;
             const resolvedWidthMode = typeof childWidthMode === "string"
@@ -547,67 +613,137 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
             const childFlexGrow = responsive(childStyle.flexGrow, device);
             const childFlexShrink = responsive(childStyle.flexShrink, device);
             const widthText = String(childWidth || "").trim();
+            const basisText = String(childFlexBasis || "").trim();
             const isAutoWidth = !widthText || widthText.toLowerCase() === "auto";
             const isDefaultFullWidth = widthText === "100%" && resolvedWidthMode === "default";
             const hasCustomWidth = Boolean(
-              !isAutoWidth && !isDefaultFullWidth ||
+              (!isAutoWidth && !isDefaultFullWidth) ||
               resolvedWidthMode === "custom" ||
               resolvedWidthMode === "full" ||
-              resolvedWidthMode === "inline",
+              resolvedWidthMode === "inline"
             );
-            const configuredGrow = Number(childFlexGrow);
+            const hasExplicitBasis = Boolean(basisText && basisText !== "0%" && basisText.toLowerCase() !== "auto");
+            const configuredGrow = Number(childFlexGrow || 0);
             const configuredShrink = Number(childFlexShrink);
             const childMinWidth = constrainedMinWidth(responsive(childStyle.minWidth, device));
             const childMaxWidth = constrainedMaxWidth(responsive(childStyle.maxWidth, device));
-            const basisText = String(childFlexBasis || "").trim();
-            const basisCandidate = hasCustomWidth
+
+            if (!layoutTypes.has(child.type)) {
+              // Default widgets in a Row share the row; explicit widget widths/basis remain fixed.
+              const isCustomFlexWidget = hasCustomWidth || hasExplicitBasis || configuredGrow > 0;
+              const widgetBasis = hasCustomWidth
+                ? (basisText && basisText !== "0%" ? basisText : widthText)
+                : (basisText || "0%");
+              const widgetFlexBasis = cssValue(widgetBasis) || "0%";
+              const widgetFlexGrow = isCustomFlexWidget
+                ? (hasCustomWidth ? 0 : Math.max(0, Number.isFinite(configuredGrow) ? configuredGrow : 0))
+                : 1;
+              const widgetFlexShrink = childFlexShrink !== undefined && Number.isFinite(configuredShrink)
+                ? Math.max(0, configuredShrink)
+                : 1;
+              childRules.push(
+                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{--builder-style-flex-grow:${widgetFlexGrow};--builder-style-flex-shrink:${widgetFlexShrink};--builder-style-flex-basis:auto;flex-basis:auto!important;--builder-style-min-width:${childMinWidth};--builder-style-max-width:${childMaxWidth};flex-basis:auto!important;box-sizing:border-box}`,
+              );
+              continue;
+            }
+
+            const hasCustomLayoutBasis = hasExplicitBasis;
+            const hasCustomLayoutWidth = hasCustomWidth || hasCustomLayoutBasis;
+            const basisCandidate = hasCustomLayoutWidth
               ? (basisText && basisText !== "0%" ? basisText : widthText)
               : (basisText || "0%");
-            const flexBasis = cssValue(basisCandidate) || "0%";
-            const flexGrow = hasCustomWidth
+            const gapAdjustedBasis = getGapAdjustedFlexBasis(basisCandidate);
+            const flexBasis = cssValue(gapAdjustedBasis ?? basisCandidate) || "0%";
+            const flexGrow = hasCustomLayoutWidth
               ? 0
               : childFlexGrow !== undefined && Number.isFinite(configuredGrow)
                 ? Math.max(0, configuredGrow)
                 : 1;
-            const flexShrink = childFlexShrink !== undefined && Number.isFinite(configuredShrink)
-              ? Math.max(0, configuredShrink)
-              : 1;
-
+            const flexShrink = gapAdjustedBasis !== null
+              ? 0
+              : childFlexShrink !== undefined && Number.isFinite(configuredShrink)
+                ? Math.max(0, configuredShrink)
+                : 1;
             childRules.push(
               `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{--builder-style-flex-grow:${flexGrow};--builder-style-flex-shrink:${flexShrink};--builder-style-flex-basis:${flexBasis};--builder-style-min-width:${childMinWidth};--builder-style-max-width:${childMaxWidth};box-sizing:border-box}`,
             );
-          }        } else if (display === "flex" && direction.startsWith("column")) {
+          }
+        } else if (display === "flex" && direction.startsWith("column")) {
+          // In a vertical Flex parent, default Containers and widgets stretch
+          // to the available width. Explicit custom widths remain untouched.
           for (const child of children) {
-            if (!layoutTypes.has(child.type)) continue;
             const childStyle = resolveBuilderStyles(child.styles, device);
             const childWidthMode = child.advanced?.widthMode;
             const resolvedWidthMode = typeof childWidthMode === "string"
               ? childWidthMode
               : childWidthMode?.[device] ?? childWidthMode?.desktop ?? "default";
-            const resolvedChildWidth = responsive(childStyle.width, device);
-            const isDefaultColumnWidth =
-              !resolvedChildWidth || String(resolvedChildWidth).trim() === "100%";
-            if (isDefaultColumnWidth && resolvedWidthMode === "default") {
+            const widthText = String(responsive(childStyle.width, device) || "").trim();
+            const basisText = String(responsive(childStyle.flexBasis, device) || "").trim();
+            const isAutoWidth = !widthText || widthText.toLowerCase() === "auto";
+            const isDefaultFullWidth = widthText === "100%" && resolvedWidthMode === "default";
+            const hasCustomWidth = Boolean(
+              (!isAutoWidth && !isDefaultFullWidth) ||
+              (resolvedWidthMode === "custom" && !isAutoWidth) ||
+              resolvedWidthMode === "full" ||
+              resolvedWidthMode === "inline" ||
+              (basisText && basisText !== "0%" && basisText.toLowerCase() !== "auto"),
+            );
+            if (!hasCustomWidth) {
               childRules.push(
-                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
+                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;align-self:stretch;box-sizing:border-box}`,
               );
             }
           }
         } else if (display === "grid") {
+          // Grid cells fill their own track unless the child has a saved custom width.
           for (const child of children) {
-            if (layoutTypes.has(child.type)) {
+            const childStyle = resolveBuilderStyles(child.styles, device);
+            const childWidthMode = child.advanced?.widthMode;
+            const resolvedWidthMode = typeof childWidthMode === "string"
+              ? childWidthMode
+              : childWidthMode?.[device] ?? childWidthMode?.desktop ?? "default";
+            const widthText = String(responsive(childStyle.width, device) || "").trim();
+            const basisText = String(responsive(childStyle.flexBasis, device) || "").trim();
+            const isAutoWidth = !widthText || widthText.toLowerCase() === "auto";
+            const isDefaultFullWidth = widthText === "100%" && resolvedWidthMode === "default";
+            const hasCustomWidth = Boolean(
+              (!isAutoWidth && !isDefaultFullWidth) ||
+              (resolvedWidthMode === "custom" && !isAutoWidth) ||
+              resolvedWidthMode === "full" ||
+              resolvedWidthMode === "inline" ||
+              (basisText && basisText !== "0%" && basisText.toLowerCase() !== "auto"),
+            );
+            if (!hasCustomWidth) {
               childRules.push(
-                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
+                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;align-self:stretch;box-sizing:border-box}`,
               );
             }
           }
         } else if (display === "block") {
-          // CONNECT_PUBLIC_BUILDER_BLOCK_CHILDREN_FULL_WIDTH_V1
-          // Keep the public page identical to the editor when a parent uses Block display.
+          // Block is intentionally stacked: each Container box occupies a full row.
           for (const child of children) {
-            if (!layoutTypes.has(child.type)) continue;
+            const isLayoutChild = layoutTypes.has(child.type);
+            if (!isLayoutChild) {
+              const childStyle = resolveBuilderStyles(child.styles, device);
+              const childWidthMode = child.advanced?.widthMode;
+              const resolvedWidthMode = typeof childWidthMode === "string"
+                ? childWidthMode
+                : childWidthMode?.[device] ?? childWidthMode?.desktop ?? "default";
+              const widthText = String(responsive(childStyle.width, device) || "").trim();
+              const basisText = String(responsive(childStyle.flexBasis, device) || "").trim();
+              const isAutoWidth = !widthText || widthText.toLowerCase() === "auto";
+              const isDefaultFullWidth = widthText === "100%" && resolvedWidthMode === "default";
+              const hasCustomWidth = Boolean(
+                (!isAutoWidth && !isDefaultFullWidth) ||
+                (resolvedWidthMode === "custom" && !isAutoWidth) ||
+                resolvedWidthMode === "full" ||
+                resolvedWidthMode === "inline" ||
+                (basisText && basisText !== "0%" && basisText.toLowerCase() !== "auto"),
+              );
+              if (hasCustomWidth) continue;
+            }
             childRules.push(
-              `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-flex-grow:0;--builder-style-flex-shrink:1;--builder-style-flex-basis:100%;--builder-style-min-width:0;--builder-style-max-width:100%;box-sizing:border-box}`,
+              `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-flex-grow:0;--builder-style-flex-shrink:1;--builder-style-flex-basis:100%;--builder-style-min-width:0;--builder-style-max-width:100%;align-self:stretch;box-sizing:border-box}`,
             );
           }
         }
@@ -2158,7 +2294,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
 
       return (
         <div key={node.id} {...common}>
-          <PublicShortcodeWidget code={`[connect_form id="${formId}"]`} />
+          <PublicShortcodeWidget code={`[connect_form id="${formId}"]`} embedded />
         </div>
       );
     }

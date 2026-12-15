@@ -24,6 +24,7 @@ type Props = {
   styles: unknown;
   slug: string;
   preview?: boolean;
+  embedded?: boolean;
 };
 
 type FormValues = Record<string, unknown>;
@@ -133,6 +134,7 @@ export default function PublicForm({
   styles,
   slug,
   preview = false,
+  embedded = false,
 }: Props) {
   const [values, setValues] = useState<FormValues>(() => {
     const initial: FormValues = {};
@@ -220,12 +222,13 @@ export default function PublicForm({
 
   const formBackground = safeCssValue(look.formBackground, "#ffffff");
   const formMaxWidth = safeCssValue(look.formMaxWidth, "720px");
-  const formPadding = safeCssValue(look.formPadding, preview ? "16px" : "32px");
+  const formPadding = safeCssValue(look.formPadding, preview || embedded ? "16px" : "32px");
   const formBorderStyle = safeCssValue(look.formBorderStyle, "none");
   const formBorderWidth = safeCssValue(look.formBorderWidth, "1px");
   const formBorderColor = safeCssValue(look.formBorderColor, "#e2e8f0");
+  const formBorder = formBorderStyle === "none" ? "none" : `${formBorderWidth} ${formBorderStyle || "solid"} ${formBorderColor}`;
   const formBorderRadius = safeCssValue(look.formBorderRadius, "12px");
-  const formBoxShadow = safeCssValue(look.formBoxShadow, preview ? "none" : "0 8px 36px #152b4512");
+  const formBoxShadow = safeCssValue(look.formBoxShadow, preview || embedded ? "none" : "0 8px 36px #152b4512");
   const labelColor = safeCssValue(look.labelColor, "#19283a");
   const labelFontFamily = safeCssValue(look.labelFontFamily, "inherit");
   const labelFontSize = safeCssValue(look.labelFontSize, "14px");
@@ -551,8 +554,8 @@ export default function PublicForm({
         id={formId}
         role="status"
         style={{
-          maxWidth: preview ? "100%" : formMaxWidth, margin: preview ? 0 : "48px auto", padding: formPadding,
-          border: `${formBorderWidth} ${formBorderStyle} ${formBorderColor}`, borderRadius: formBorderRadius,
+          maxWidth: preview || embedded ? "100%" : formMaxWidth, width: preview || embedded ? "100%" : undefined, margin: preview || embedded ? 0 : "48px auto", padding: formPadding,
+          border: formBorder, borderRadius: formBorderRadius,
           background: formBackground, color: fieldTextColor, boxShadow: formBoxShadow, boxSizing: "border-box",
         }}
       >
@@ -568,8 +571,8 @@ export default function PublicForm({
       data-form-slug={safeSlug}
       id={formId}
       style={{
-        maxWidth: preview ? "100%" : formMaxWidth, margin: preview ? 0 : "48px auto", padding: formPadding,
-        border: `${formBorderWidth} ${formBorderStyle} ${formBorderColor}`, borderRadius: formBorderRadius,
+        maxWidth: preview || embedded ? "100%" : formMaxWidth, width: preview || embedded ? "100%" : undefined, margin: preview || embedded ? 0 : "48px auto", padding: formPadding,
+        border: formBorder, borderRadius: formBorderRadius,
         background: formBackground, boxShadow: formBoxShadow, color: fieldTextColor, boxSizing: "border-box",
       }}
     >

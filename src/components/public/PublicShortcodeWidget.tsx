@@ -17,6 +17,7 @@ type Props = {
   code?: string;
   formId?: string;
   preview?: boolean;
+  embedded?: boolean;
   previewData?: ResolvedForm;
   refreshKey?: string | number;
 };
@@ -25,6 +26,7 @@ export default function PublicShortcodeWidget({
   code = "",
   formId = "",
   preview = false,
+  embedded = false,
   previewData,
   refreshKey = "",
 }: Props) {
@@ -111,6 +113,7 @@ export default function PublicShortcodeWidget({
       styles={resolvedForm.styles}
       slug={resolvedForm.slug}
       preview={preview}
+      embedded={embedded}
     />
   );
 }
