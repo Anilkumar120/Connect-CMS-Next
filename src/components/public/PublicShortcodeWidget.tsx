@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import PublicForm from "@/components/forms/PublicForm";
+import LeadGenerationForm from "@/plugins/connect-lead-generation/components/LeadGenerationForm";
 import type { FormField } from "@/lib/forms";
 
 type ResolvedForm = {
@@ -22,6 +23,8 @@ type Props = {
   refreshKey?: string | number;
 };
 
+const LEAD_GENERATION_SHORTCODE = /^\s*\[connect_lead_generation\s*\/?\]\s*$/i;
+
 export default function PublicShortcodeWidget({
   code = "",
   formId = "",
@@ -33,9 +36,16 @@ export default function PublicShortcodeWidget({
   const [form, setForm] = useState<ResolvedForm | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const isLeadGenerationShortcode = LEAD_GENERATION_SHORTCODE.test(code);
 
   useEffect(() => {
     let active = true;
+
+    if (isLeadGenerationShortcode) {
+      setLoading(false);
+      setError("");
+      return () => { active = false; };
+    }
 
     // Render the unsaved draft directly from props instead of mirroring it into
     // state. This avoids a render -> effect -> setState loop while typing.
@@ -82,12 +92,14 @@ export default function PublicShortcodeWidget({
       }
     };
 
-    if ((preview && formId) || (!preview && code)) void load();
+    if ((preview && formId) || code) void load();
+    else setLoading(false);
 
     return () => { active = false; };
-  }, [code, formId, preview, previewData, refreshKey]);
+  }, [code, formId, preview, previewData, refreshKey, isLeadGenerationShortcode]);
 
-  if (!((preview && formId) || (!preview && code))) return <div role="status">Choose a form to preview.</div>;
+  if (isLeadGenerationShortcode) return <LeadGenerationForm preview={preview} />;
+  if (!((preview && formId) || code)) return <div role="status">Choose a form to preview.</div>;
 
   const draftForm: ResolvedForm | null = preview && formId && previewData
     ? {
@@ -102,7 +114,7 @@ export default function PublicShortcodeWidget({
   const resolvedForm = draftForm || form;
 
   if (!resolvedForm && loading) return <div aria-live="polite">Loading form preview…</div>;
-  if (!resolvedForm || (!draftForm && error)) return <div role="status">{draftForm ? "" : error || "Form could not be loaded."}</div>;
+  if (!resolvedForm || (!draftForm && error)) return <div role="status">{error || "Form could not be loaded."}</div>;
 
   return (
     <PublicForm

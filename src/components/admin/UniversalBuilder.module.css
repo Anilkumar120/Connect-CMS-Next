@@ -793,43 +793,140 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 30px;
+  gap: 13px;
+  padding: 34px 24px;
   text-align: center;
 }
 
-.emptyCanvasIcon {
-  display: grid;
-  width: 56px;
-  height: 56px;
-  place-items: center;
-  border: 1px dashed #93c5fd;
-  border-radius: 12px;
-  background: #eff6ff;
-  color: #1764c0;
+.emptyCanvasDropzone {
+  min-height: 470px;
+  margin: 8px;
+  border: 1px dashed #c8d5e3;
+  border-radius: 8px;
+  background: #fbfdff;
 }
 
-.emptyCanvas h2 {
-  margin: 18px 0 6px;
-  color: #1e293b;
-  font-size: 19px;
+.emptyCanvasEyebrow {
+  color: #8899aa;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .12em;
 }
 
 .emptyCanvas p {
-  margin: 0 0 18px;
-  color: #64748b;
+  margin: 0;
+  color: #68798a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.canvasAddSectionButton {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 13px 4px 5px;
+  border: 1px solid #cbd9e7;
+  border-radius: 24px;
+  background: #ffffff;
+  color: #3f5265;
+  box-shadow: 0 2px 7px rgb(31 57 82 / 8%);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.canvasAddSectionButton:hover {
+  border-color: #3984e8;
+  background: #f5faff;
+  color: #1764b5;
+  box-shadow: 0 3px 10px rgb(57 132 232 / 15%);
+  transform: translateY(-1px);
+}
+
+.canvasAddSectionButton:focus-visible,
+.emptyBrowseElementsButton:focus-visible {
+  outline: 2px solid #3984e8;
+  outline-offset: 3px;
+}
+
+.canvasAddSectionIcon {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 25px;
+  place-items: center;
+  border-radius: 50%;
+  background: #2271b1;
+  color: #ffffff;
+}
+
+.canvasAddSectionButtonLarge {
+  min-height: 48px;
+  gap: 10px;
+  padding: 6px 20px 6px 7px;
+  border-color: #b9d3ee;
+  color: #1d5f9d;
   font-size: 13px;
 }
 
-.emptyCanvas button {
-  min-height: 38px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 6px;
-  background: #0c2f55;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
+.canvasAddSectionButtonLarge .canvasAddSectionIcon {
+  width: 34px;
+  height: 34px;
+  flex-basis: 34px;
+  background: #2271b1;
+}
+
+.emptyBrowseElementsButton {
+  min-height: 31px;
+  padding: 0 12px;
+  border: 1px solid #d8e0e8;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #627386;
+  font: inherit;
+  font-size: 11px;
   cursor: pointer;
+}
+
+.emptyBrowseElementsButton:hover {
+  border-color: #9ebbd7;
+  background: #f7fbff;
+  color: #245f91;
+}
+
+.canvasInsertControl {
+  display: flex;
+  width: min(760px, 100%);
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: -3px auto 9px;
+  padding: 0 12px;
+}
+
+.canvasInsertRule {
+  height: 1px;
+  flex: 1 1 0;
+  background: #d9e4ef;
+  transition: background .15s ease;
+}
+
+.canvasInsertControl:hover .canvasInsertRule {
+  background: #9fc4e8;
+}
+
+.canvasInsertControl .canvasAddSectionButton {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 650px) {
+  .emptyCanvasDropzone { min-height: 330px; margin: 3px; padding: 24px 12px; }
+  .canvasInsertControl { min-height: 32px; gap: 7px; padding: 0 5px; }
 }
 
 .loadingPage {
@@ -1042,94 +1139,7 @@
 
 /* BUILDER ADMIN THEME ISOLATION END */
 
-/* BUILDER STICKY SCROLL PREVIEW START */
-.headerPagePreview {
-  min-height: 1100px;
-  margin: 26px -20px -20px;
-  padding: 22px 24px 80px;
-  border-top: 1px dashed #cbd5e1;
-  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
-  color: #334155;
-  pointer-events: none;
-}
 
-.headerPagePreviewNote {
-  margin: 0 0 22px;
-  color: #64748b;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-align: center;
-}
-
-.headerPagePreviewHero {
-  max-width: 920px;
-  margin: 0 auto 30px;
-  padding: clamp(28px, 5vw, 62px) 24px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #eff6ff;
-  text-align: center;
-}
-
-.headerPagePreviewHero > span {
-  color: #3984e8;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .1em;
-}
-
-.headerPagePreviewHero h2 {
-  margin: 12px 0;
-  color: #0c2f55;
-  font-size: clamp(22px, 3vw, 34px);
-}
-
-.headerPagePreviewHero p,
-.headerPagePreviewCards p,
-.headerPagePreviewLong p {
-  color: #64748b;
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.headerPagePreviewCards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  max-width: 920px;
-  margin: 0 auto 28px;
-}
-
-.headerPagePreviewCards article {
-  min-height: 125px;
-  padding: 18px;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  background: #ffffff;
-}
-
-.headerPagePreviewCards strong,
-.headerPagePreviewLong h3 {
-  color: #0c2f55;
-  font-size: 14px;
-}
-
-.headerPagePreviewLong {
-  max-width: 920px;
-  min-height: 520px;
-  margin: 0 auto;
-  padding: 28px;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  background: repeating-linear-gradient(to bottom, #ffffff 0, #ffffff 76px, #f8fafc 77px, #f8fafc 78px);
-}
-
-@media (max-width: 700px) {
-  .headerPagePreview { margin-right: -12px; margin-left: -12px; padding-right: 12px; padding-left: 12px; }
-  .headerPagePreviewCards { grid-template-columns: 1fr; }
-}
-/* BUILDER STICKY SCROLL PREVIEW END */
 
 /* BUILDER SECTION GRID STRUCTURE V1 START */
 .nodeToolbarActions {
@@ -1203,14 +1213,6 @@
   color: #7890aa;
   text-align: center;
   font-size: 11px;
-}
-.emptyCanvasIcon {
-  border: 1px dashed #93c5fd;
-  cursor: pointer;
-}
-.emptyCanvasIcon:hover {
-  border-color: #3984e8;
-  background: #dcecff;
 }
 /* BUILDER SECTION GRID STRUCTURE V1 END */
 
@@ -1658,3 +1660,34 @@
 }
 /* CONNECT_BUILDER_CONTAINER_RESIZE_HANDLE_V1 END */
 
+/* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 START */
+.canvasScroll {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  overflow: auto;
+  min-width: 0;
+}
+.canvas {
+  flex: 0 0 auto;
+  width: 1440px;
+  max-width: none;
+  overflow: visible;
+  transform-origin: top center;
+  will-change: zoom;
+}
+.canvasTablet {
+  width: 768px;
+  max-width: none;
+}
+.canvasMobile {
+  width: 390px;
+  max-width: none;
+}
+.canvasElements {
+  width: 100%;
+  max-width: none;
+  overflow: visible;
+}
+/* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 END */
+/* CONNECT_BUILDER_ELEMENTOR_LAYOUT_CSS_V2 */

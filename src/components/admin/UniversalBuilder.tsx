@@ -93,6 +93,7 @@ import PublicFooter from "@/components/public/PublicFooter";
 import PublicHeader from "@/components/public/PublicHeader";
 import PublicThemeRenderer from "@/components/public/PublicThemeRenderer";
 import PublicShortcodeWidget from "@/components/public/PublicShortcodeWidget";
+import LeadGenerationForm from "@/plugins/connect-lead-generation/components/LeadGenerationForm";
 import BuilderDivider from "@/components/public/BuilderDivider";
 import BuilderVideoPlayer from "@/components/public/BuilderVideoPlayer";
 import BuilderLottiePlayer from "@/components/public/BuilderLottiePlayer";
@@ -293,6 +294,7 @@ type NodeContextMenu = {
 type LayoutPickerContext = {
   parentId: string | null;
   rootSection: boolean;
+  insertIndex?: number;
 } | null;
 
 type DocumentResponse = {
@@ -1006,6 +1008,50 @@ function builderInteractionStyleCss(
   return style;
 }
 
+function expandCanvasMarginShorthand(value: unknown): {
+  top: string;
+  right: string;
+  bottom: string;
+  left: string;
+} {
+  const input = String(value ?? "0px").trim();
+  if (!input) return { top: "0px", right: "0px", bottom: "0px", left: "0px" };
+
+  // Split at top-level whitespace only, preserving function values like calc().
+  const tokens: string[] = [];
+  let token = "";
+  let depth = 0;
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < input.length; index += 1) {
+    const character = input[index];
+    if (quote) {
+      token += character;
+      if (character === quote && input[index - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      token += character;
+      continue;
+    }
+    if (character === "(") depth += 1;
+    else if (character === ")") depth = Math.max(0, depth - 1);
+    if (/\s/.test(character) && depth === 0) {
+      if (token) tokens.push(token);
+      token = "";
+      continue;
+    }
+    token += character;
+  }
+  if (token) tokens.push(token);
+
+  const values = tokens.length ? tokens : ["0px"];
+  if (values.length === 1) return { top: values[0], right: values[0], bottom: values[0], left: values[0] };
+  if (values.length === 2) return { top: values[0], right: values[1], bottom: values[0], left: values[1] };
+  if (values.length === 3) return { top: values[0], right: values[1], bottom: values[2], left: values[1] };
+  return { top: values[0], right: values[1], bottom: values[2], left: values[3] };
+}
+
 function getNodeInlineStyle(
   node: BuilderNode,
   device: BuilderDevice,
@@ -1019,11 +1065,32 @@ function getNodeInlineStyle(
     }
   };
 
-  put("width", getResponsiveValue(s.width, device));
+  const declaredWidth = getResponsiveValue(s.width, device);
+  put("width", declaredWidth);
   const widthMode = getWidthMode(node.advanced?.widthMode, device);
   if (widthMode === "inline") put("width", "fit-content");
   if (widthMode === "full") put("width", "100%");
-  if (widthMode === "default") style.width = undefined;
+  if (widthMode === "default" && !String(declaredWidth ?? "").trim()) style.width = undefined;
+
+  // Legacy Section/Container documents stored their boxed width in props.containerWidth.
+  // Keep it as the outer width until a dedicated Layout > Width is saved.
+  if (
+    !String(declaredWidth ?? "").trim() &&
+    widthMode === "default" &&
+    ["section", "inner-section", "container"].includes(node.type)
+  ) {
+    const layoutProps = resolveBuilderProps(node.props, device);
+    const contentWidth = String(layoutProps.contentWidth || "boxed").trim().toLowerCase();
+    const legacyWidth = layoutProps.containerWidth;
+    if (
+      contentWidth !== "full" &&
+      contentWidth !== "100%" &&
+      (typeof legacyWidth === "string" || typeof legacyWidth === "number") &&
+      String(legacyWidth).trim()
+    ) {
+      put("width", legacyWidth);
+    }
+  }
   put("height", getResponsiveValue(s.height, device));
   put("minWidth", getResponsiveValue(s.minWidth, device));
   put("maxWidth", getResponsiveValue(s.maxWidth, device));
@@ -1033,6 +1100,8 @@ function getNodeInlineStyle(
   put("display", getResponsiveValue(s.display, device));
   put("flexDirection", getResponsiveValue(s.direction, device));
   put("justifyContent", getResponsiveValue(s.justifyContent, device));
+  put("justifyItems", getResponsiveValue(s.justifyItems, device));
+  put("justifySelf", getResponsiveValue(s.justifySelf, device));
   put("alignItems", getResponsiveValue(s.alignItems, device));
   put("alignContent", getResponsiveValue(s.alignContent, device));
   put("alignSelf", getResponsiveValue(s.alignSelf, device));
@@ -1051,6 +1120,7 @@ function getNodeInlineStyle(
     style.display =
       getResponsiveValue(s.display, device) ||
       (node.type === "grid" ? "grid" : "flex");
+    if (!style.position) style.position = "relative";
     if (style.display === "flex" && !style.flexDirection) {
       style.flexDirection =
         getResponsiveValue(s.direction, device) ||
@@ -1082,7 +1152,25 @@ function getNodeInlineStyle(
     getResponsiveValue(s.margin, device),
     getResponsiveValue(s.styleMargin, device),
   );
-  put("margin", builderSpacingCss(margin));
+  const expandedMargin = expandCanvasMarginShorthand(builderSpacingCss(margin));
+  // Use longhand margin properties only; horizontalAlign below may override
+  // left/right without conflicting with a margin shorthand during rerenders.
+  put("marginTop", expandedMargin.top);
+  put("marginRight", expandedMargin.right);
+  put("marginBottom", expandedMargin.bottom);
+  put("marginLeft", expandedMargin.left);
+
+  const horizontalAlign = getResponsiveValue(s.horizontalAlign, device);
+  if (horizontalAlign === "left") {
+    style.marginLeft = "0px";
+    style.marginRight = "auto";
+  } else if (horizontalAlign === "center") {
+    style.marginLeft = "auto";
+    style.marginRight = "auto";
+  } else if (horizontalAlign === "right") {
+    style.marginLeft = "auto";
+    style.marginRight = "0px";
+  }
 
   put("color", getResponsiveScalar(s.color, device));
   put("mixBlendMode", s.blendMode);
@@ -1215,6 +1303,7 @@ function getContainerChildrenStyle(
     display: style.display || (node.type === "grid" ? "grid" : "flex"),
     flexDirection: style.flexDirection || (node.type === "row" ? "row" : "column"),
     justifyContent: style.justifyContent,
+    justifyItems: style.justifyItems,
     alignItems: style.alignItems,
     alignContent: style.alignContent,
     flexWrap: style.flexWrap,
@@ -1233,12 +1322,12 @@ function getContainerChildrenStyle(
     const childCount = Math.max(1, Math.min(6, node.children?.length || 2));
     childrenStyle.gridTemplateColumns = `repeat(${childCount}, minmax(0, 1fr))`;
   }
-  if ((node.type === "section" || node.type === "container") && responsiveProps.contentWidth !== "full") {
+  if (["section", "inner-section", "container"].includes(node.type) && responsiveProps.contentWidth !== "full") {
     childrenStyle.width = "100%";
     childrenStyle.maxWidth = String(responsiveProps.containerWidth || "1200px");
     childrenStyle.marginLeft = "auto";
     childrenStyle.marginRight = "auto";
-  } else if (node.type === "section" || node.type === "container") {
+  } else if (["section", "inner-section", "container"].includes(node.type)) {
     childrenStyle.width = "100%";
     childrenStyle.maxWidth = "none";
   }
@@ -1533,17 +1622,60 @@ function getCanvasFlexItemStyle(
     basisValue && basisValue !== "0%" && basisValue.toLowerCase() !== "auto",
   );
   const hasExplicitSize = hasExplicitWidth || hasExplicitBasis;
+  const isLayoutNode = LAYOUT_TYPES.has(node.type);
+  const rightMargin = String(style.marginRight ?? "0px").trim();
+  const leftMargin = String(style.marginLeft ?? "0px").trim();
+  const isZeroMargin = (value: string | undefined) =>
+    !value || /^(?:[+-]?0+(?:\.0+)?)(?:px|rem|em|vw|vh|%)?$/i.test(value.trim());
+  const layoutWidthText = String(widthValue || basisValue).trim().toLowerCase();
+  const hasFixedExplicitLayoutWidth = Boolean(
+    isLayoutNode &&
+    hasExplicitSize &&
+    layoutWidthText &&
+    !["auto", "100%", "fit-content", "max-content", "min-content"].includes(layoutWidthText) &&
+    !/^[-+]?(?:\d+\.?\d*|\.\d+)%$/.test(layoutWidthText),
+  );
+  const centerFixedLayout = Boolean(
+    !parentNode &&
+    ["section", "inner-section", "container"].includes(node.type) &&
+    hasFixedExplicitLayoutWidth &&
+    isZeroMargin(leftMargin) &&
+    isZeroMargin(rightMargin),
+  );
   const result: CSSProperties = {
     width: style.width,
     minWidth: constrainCanvasMinWidth(style.minWidth),
-    maxWidth: constrainCanvasMaxWidth(style.maxWidth),
+    // Fixed widths are design values, not permission to overflow the current
+    // viewport. Keep the requested width when it fits; clamp only when the
+    // parent preview/page is narrower (Tablet/Mobile or a narrow editor pane).
+    maxWidth: hasFixedExplicitLayoutWidth
+      ? constrainCanvasMaxWidth(style.maxWidth || widthValue || basisValue)
+      : constrainCanvasMaxWidth(style.maxWidth),
     flexGrow: style.flexGrow,
     flexShrink: style.flexShrink,
     flexBasis: style.flexBasis,
     order: style.order,
     alignSelf: style.alignSelf,
+    justifySelf: style.justifySelf,
+    gridColumn: style.gridColumn,
+    gridRow: style.gridRow,
+    // Keep margin values as longhands on the sortable outer node. React warns
+    // when margin shorthand and marginLeft/marginRight are mixed on rerender.
+    marginTop: style.marginTop,
+    marginRight: centerFixedLayout ? "auto" : style.marginRight,
+    marginBottom: style.marginBottom,
+    marginLeft: centerFixedLayout ? "auto" : style.marginLeft,
     boxSizing: "border-box",
   };
+
+  if (parentNode && isLayoutNode) {
+    result.position = style.position || "relative";
+    result.top = style.top;
+    result.right = style.right;
+    result.bottom = style.bottom;
+    result.left = style.left;
+    result.zIndex = style.zIndex;
+  }
 
   if (style.position === "sticky") {
     result.position = "sticky";
@@ -1570,18 +1702,21 @@ function getCanvasFlexItemStyle(
       const basis = hasExplicitBasis ? basisValue : widthValue;
       const gapAdjustedBasis = getGapAdjustedFlexBasis(parentNode, device, parentStyle, basis);
       const flexBasis = gapAdjustedBasis || basis;
-      const flexShrink = gapAdjustedBasis !== null ? 0 : Number(style.flexShrink ?? 1);
+      const flexGrow = Number(style.flexGrow ?? 0);
+      const flexShrink = gapAdjustedBasis !== null ? 0 : Number(style.flexShrink ?? 0);
       result.width = undefined;
       result.flexBasis = flexBasis;
-      result.flexGrow = 0;
-      result.flexShrink = Number.isFinite(flexShrink) && flexShrink >= 0 ? flexShrink : 1;
+      result.flexGrow = Number.isFinite(flexGrow) && flexGrow >= 0 ? flexGrow : 0;
+      result.flexShrink = Number.isFinite(flexShrink) && flexShrink >= 0 ? flexShrink : 0;
       result.minWidth = constrainCanvasMinWidth(style.minWidth);
-      result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+      result.maxWidth = constrainCanvasMaxWidth(
+        style.maxWidth || (hasExplicitBasis ? basisValue : widthValue),
+      );
     } else {
       const grow = Number(style.flexGrow);
       const shrink = Number(style.flexShrink);
       result.width = undefined;
-      result.flexBasis = basisValue && basisValue.toLowerCase() !== "auto" ? basisValue : "0%";
+      result.flexBasis = basisValue || "0%";
       result.flexGrow = Number.isFinite(grow) && grow >= 0 && style.flexGrow !== undefined ? grow : 1;
       result.flexShrink = Number.isFinite(shrink) && shrink >= 0 && style.flexShrink !== undefined ? shrink : 1;
       result.minWidth = "0";
@@ -4026,6 +4161,10 @@ function PreviewNode({
       </div>
     );
   }
+  if (node.type === "lead-generation-form") {
+    return <div {...commonProps}><LeadGenerationForm preview /></div>;
+  }
+
   if (node.type === "form") {
     const formId = String(props.formId || "").trim();
     if (formId) {
@@ -4782,7 +4921,11 @@ function PreviewNode({
   }
 
   if (node.type === "shortcode") {
-    return <div {...commonProps} className={styles.previewPlaceholder}>Shortcode preview: {String(props.shortcode || "Enter [connect_form id=\"FORM_ID\"] in Content")}</div>;
+    return (
+      <div {...commonProps}>
+        <PublicShortcodeWidget code={String(props.shortcode || "")} preview />
+      </div>
+    );
   }
 
   if (node.type === "site-title") {
@@ -5563,6 +5706,11 @@ export default function UniversalBuilder({ target }: Props) {
 
   const [device, setDevice] = useState<BuilderDevice>("desktop");
   const [previewMode, setPreviewMode] = useState(false);
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const [canvasFitScale, setCanvasFitScale] = useState(1);
+  const canvasBaseWidth = device === "tablet" ? 768 : device === "mobile" ? 390 : 1440;
+
+
 
   const [activePanel, setActivePanel] = useState<
     "widgets" | "navigator" | "settings"
@@ -5588,6 +5736,62 @@ export default function UniversalBuilder({ target }: Props) {
 
   const [loadedDocumentKey, setLoadedDocumentKey] = useState<string | null>(null);
   const loading = loadedDocumentKey !== documentKey;
+
+  // Re-measure the canvas after the editor's flex layout has settled.
+  // A refresh can briefly expose a zero/narrow measurement; never convert that
+  // transient width into a tiny 10% canvas scale.
+  useEffect(() => {
+    const scrollElement = canvasScrollRef.current;
+    if (!scrollElement) return;
+
+    let disposed = false;
+    let frameId = 0;
+
+    const measureCanvas = () => {
+      if (disposed) return;
+      const computed = window.getComputedStyle(scrollElement);
+      const horizontalPadding =
+        (Number.parseFloat(computed.paddingLeft) || 0) +
+        (Number.parseFloat(computed.paddingRight) || 0);
+      const parentWidth = scrollElement.parentElement?.getBoundingClientRect().width || 0;
+      const measuredWidth = Math.max(
+        scrollElement.clientWidth || 0,
+        scrollElement.getBoundingClientRect().width || 0,
+        parentWidth,
+      );
+      const availableWidth = measuredWidth - horizontalPadding;
+
+      // Ignore pre-layout/hidden-panel measurements and wait for ResizeObserver
+      // or the next window resize instead of shrinking the canvas to 10%.
+      if (!Number.isFinite(availableWidth) || availableWidth < 240) return;
+
+      const nextScale = Math.max(0.25, Math.min(1, availableWidth / canvasBaseWidth));
+      setCanvasFitScale((current) =>
+        Math.abs(current - nextScale) < 0.005 ? current : nextScale,
+      );
+    };
+
+    const scheduleMeasure = () => {
+      if (disposed) return;
+      if (frameId) window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(measureCanvas);
+    };
+
+    scheduleMeasure();
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(scheduleMeasure)
+      : null;
+    observer?.observe(scrollElement);
+    if (scrollElement.parentElement) observer?.observe(scrollElement.parentElement);
+    window.addEventListener("resize", scheduleMeasure);
+
+    return () => {
+      disposed = true;
+      if (frameId) window.cancelAnimationFrame(frameId);
+      observer?.disconnect();
+      window.removeEventListener("resize", scheduleMeasure);
+    };
+  }, [canvasBaseWidth, loading, previewMode]);
   const documentLoadRequestId = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -6145,9 +6349,13 @@ export default function UniversalBuilder({ target }: Props) {
     setInspectorTab(LAYOUT_TYPES.has(node.type) ? "layout" : "content");
   };
 
-  const addSection = () => {
+  const addSection = (insertIndex?: number) => {
     setContextMenu(null);
-    setLayoutPickerContext({ parentId: null, rootSection: true });
+    setLayoutPickerContext({
+      parentId: null,
+      rootSection: true,
+      ...(typeof insertIndex === "number" ? { insertIndex } : {}),
+    });
   };
 
   const openNestedLayoutPicker = (parentId: string) => {
@@ -6280,7 +6488,13 @@ export default function UniversalBuilder({ target }: Props) {
         rowGap: { desktop: "0px" },
         columnGap: { desktop: "0px" },
       };
-      commitRoot([...layout.root, section]);
+      const nextRoot = [...layout.root];
+      const requestedIndex = layoutPickerContext.insertIndex;
+      const safeInsertIndex = typeof requestedIndex === "number"
+        ? Math.max(0, Math.min(nextRoot.length, requestedIndex))
+        : nextRoot.length;
+      nextRoot.splice(safeInsertIndex, 0, section);
+      commitRoot(nextRoot);
       setSelectedId(section.id);
     } else {
       const parentId = layoutPickerContext.parentId;
@@ -6785,7 +6999,7 @@ export default function UniversalBuilder({ target }: Props) {
             nextStyles = setStyleForDevice(nextStyles, "width", nextWidth);
             nextStyles = setStyleForDevice(nextStyles, "flexBasis", nextBasis);
             nextStyles = setStyleForDevice(nextStyles, "flexGrow", nextGrow);
-            nextStyles = setStyleForDevice(nextStyles, "flexShrink", "1");
+            nextStyles = setStyleForDevice(nextStyles, "flexShrink", isSelected && !isAutoWidth ? "0" : hasSavedCustomWidth ? String(getResponsiveValue(child.styles.flexShrink, device) ?? "0") : "1");
 
             return setNodeWidthMode(
               { ...child, styles: nextStyles },
@@ -8431,7 +8645,7 @@ export default function UniversalBuilder({ target }: Props) {
                   style={{ ...CONTROL_STYLE, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
                 />
               </Field>
-              <p style={{ margin: "-4px 0 10px", color: "#64748b", fontSize: 12 }}>Supported registered shortcode: [connect_form id=&quot;FORM_ID&quot;]. Use the form ID or public form slug.</p>
+              <p style={{ margin: "-4px 0 10px", color: "#64748b", fontSize: 12 }}>Supported shortcodes: [connect_form id=&quot;FORM_ID&quot;] or [connect_lead_generation]. Lead Generation opens the Connect New Connection form.</p>
             </>
           )}
 
@@ -10125,8 +10339,14 @@ export default function UniversalBuilder({ target }: Props) {
           }
         }
 
-        const currentGridColumnsStyle = nodeToUpdate.styles.gridTemplateColumns || {};
-        const currentGridRowsStyle = nodeToUpdate.styles.gridTemplateRows || {};
+        const toResponsiveStyleMap = (value: unknown): Record<string, unknown> => {
+          if (value && typeof value === "object" && !Array.isArray(value)) {
+            return value as Record<string, unknown>;
+          }
+          return value !== undefined && value !== null ? { desktop: value } : {};
+        };
+        const currentGridColumnsStyle = toResponsiveStyleMap(nodeToUpdate.styles.gridTemplateColumns);
+        const currentGridRowsStyle = toResponsiveStyleMap(nodeToUpdate.styles.gridTemplateRows);
         const nextStyles: BuilderStyle = {
           ...nodeToUpdate.styles,
           gridTemplateColumns: {
@@ -10224,7 +10444,10 @@ export default function UniversalBuilder({ target }: Props) {
       ? resolveBuilderStyles(selectedParent.styles, device)
       : null;
     const selectedParentDisplay = selectedParentStyles
-      ? String(getResponsiveValue(selectedParentStyles.display, device) || "flex")
+      ? String(
+          getResponsiveValue(selectedParentStyles.display, device) ||
+            (selectedParent?.type === "grid" ? "grid" : "flex"),
+        )
       : "";
     const selectedParentDirection = selectedParentStyles
       ? String(
@@ -10237,32 +10460,56 @@ export default function UniversalBuilder({ target }: Props) {
       selectedParentDisplay === "flex" &&
       selectedParentDirection.startsWith("row");
     const isGridChild = Boolean(selectedParent) && selectedParentDisplay === "grid";
-    const contentWidthMode = String(deviceProps.contentWidth || "boxed");
-    // CONNECT_BUILDER_12_COLUMN_FLEX_WIDTHS_V1
-    // A Section/Container inside a Flex Row has two independent widths:
-    // its outer column width and its inner content max-width.
-    const usesContentWidth = !isFlexRowChild && !isGridChild &&
-      (node.type === "section" || node.type === "container") &&
-      contentWidthMode !== "full";
+    const contentWidthMode = String(deviceProps.contentWidth || "boxed").trim().toLowerCase();
+    const isSectionOrContainer = ["section", "inner-section", "container"].includes(node.type);
+    const hasLegacyBoxedWidth = isSectionOrContainer && contentWidthMode !== "full" && contentWidthMode !== "100%";
+    const legacyOuterWidth = String(
+      deviceProps.containerWidth || (!selectedParent ? settings.containerWidth || "1200px" : ""),
+    ).trim();
     const legacyGap = getResponsiveValue(node.styles.gap, device);
     const rowGapValue = getResponsiveValue(node.styles.rowGap, device) ?? legacyGap ?? "0px";
     const columnGapValue = getResponsiveValue(node.styles.columnGap, device) ?? legacyGap ?? "0px";
     const storedLayoutWidth = String(getResponsiveValue(node.styles.width, device) || "").trim();
     const storedLayoutWidthMode = getWidthMode(node.advanced?.widthMode, device);
     const isDefaultRowWidth = storedLayoutWidth === "100%" && storedLayoutWidthMode === "default";
-    const widthValue = usesContentWidth
-      ? String(deviceProps.containerWidth || settings.containerWidth || "1200px")
-      : isFlexRowChild && (!storedLayoutWidth || storedLayoutWidth.toLowerCase() === "auto" || isDefaultRowWidth)
-        ? "auto"
-        : storedLayoutWidth;
-    const widthLabel = usesContentWidth
-      ? "Content Width"
-      : isFlexRowChild || isGridChild
-        ? "Width"
-        : "Width";
-    const updateLayoutWidth = (value: string) => {
-      if (usesContentWidth) updateResponsiveProp("containerWidth", value);
-      else updateResponsiveStyle("width", value);
+    const widthValue = storedLayoutWidth ||
+      (hasLegacyBoxedWidth && storedLayoutWidthMode === "default" ? legacyOuterWidth : "") ||
+      (isFlexRowChild && (!storedLayoutWidth || storedLayoutWidth.toLowerCase() === "auto" || isDefaultRowWidth) ? "auto" : "");
+    const horizontalPosition = String(
+      getResponsiveValue(node.styles.horizontalAlign, device) ||
+        (!selectedParent && widthValue && widthValue !== "100%" && widthValue.toLowerCase() !== "auto"
+          ? "center"
+          : "left"),
+    );
+    const updateLayoutWidth = (value: string) => updateResponsiveStyle("width", value);
+    const innerContentWidthValue = String(
+      deviceProps.containerWidth || (!selectedParent ? settings.containerWidth || "1200px" : "1200px"),
+    );
+    const updateInnerContentWidth = (value: string) => {
+      if (!selectedId) return;
+      const preserveLegacyOuterWidth = Boolean(
+        hasLegacyBoxedWidth && !storedLayoutWidth && legacyOuterWidth,
+      );
+      commitRoot(
+        updateTree(layout.root, selectedId, (currentNode) => {
+          const currentWidth = currentNode.styles.width;
+          const widthByDevice = currentWidth && typeof currentWidth === "object"
+            ? currentWidth as Record<string, unknown>
+            : currentWidth !== undefined && currentWidth !== null
+              ? { desktop: currentWidth }
+              : {};
+          return {
+            ...currentNode,
+            props: setBuilderPropForDevice(currentNode.props, "containerWidth", value, device),
+            styles: preserveLegacyOuterWidth
+              ? {
+                  ...currentNode.styles,
+                  width: { ...widthByDevice, [device]: legacyOuterWidth },
+                }
+              : currentNode.styles,
+          };
+        }),
+      );
     };
 
     return (
@@ -10275,14 +10522,14 @@ export default function UniversalBuilder({ target }: Props) {
           />
         </ControlGroup>
 
-        <ControlGroup title="Container Layout" defaultOpen>
-          <SegmentedControl
-            label="Display"
+        <ControlGroup title="Layout" defaultOpen>
+          <SelectControl
+            label="Container Layout"
             value={String(selectedDisplay)}
             options={[
-              { label: "Flex", value: "flex", icon: "Rows3", title: "Flex" },
-              { label: "Grid", value: "grid", icon: "Grid3X3", title: "Grid" },
-              { label: "Block", value: "block", icon: "Square", title: "Block" },
+              { label: "Flexbox", value: "flex" },
+              { label: "Grid", value: "grid" },
+              { label: "Block (Legacy)", value: "block" },
             ]}
             onChange={(value) => updateResponsiveStyle("display", value)}
           />
@@ -10369,18 +10616,69 @@ export default function UniversalBuilder({ target }: Props) {
 
           <UnitControl
             key={`${node.id}-layout-width-${device}`}
-            label={widthLabel}
+            label="Width"
             value={widthValue}
             onChange={updateLayoutWidth}
-            placeholder={usesContentWidth ? "1200px" : isFlexRowChild || isGridChild ? "25% / 40% / auto" : "100%"}
+            placeholder={isFlexRowChild || isGridChild ? "25% / 40% / auto" : "100%"}
             allowAuto={true}
           />
+
+          {isSectionOrContainer ? (
+            <SegmentedControl
+              label="Horizontal Position"
+              value={horizontalPosition}
+              options={[
+                { label: "", value: "left", title: "Align Left", icon: "AlignHorizontalJustifyStart" },
+                { label: "", value: "center", title: "Align Center", icon: "AlignHorizontalJustifyCenter" },
+                { label: "", value: "right", title: "Align Right", icon: "AlignHorizontalJustifyEnd" },
+              ]}
+              onChange={(value) => updateResponsiveStyle("horizontalAlign", value)}
+            />
+          ) : null}
+
+          {isSectionOrContainer ? (
+            <p style={{ margin: "-2px 0 8px", color: "#64748b", fontSize: 10, lineHeight: 1.5 }}>
+              Width controls the outer Section/Container box. Content Width controls only the inner content area.
+            </p>
+          ) : null}
+
+          <UnitControl
+            label="Min Width"
+            value={String(getResponsiveValue(node.styles.minWidth, device) || "")}
+            onChange={(value) => updateResponsiveStyle("minWidth", value)}
+            allowAuto={true}
+          />
+          <UnitControl
+            label="Max Width"
+            value={String(getResponsiveValue(node.styles.maxWidth, device) || "")}
+            onChange={(value) => updateResponsiveStyle("maxWidth", value)}
+            allowAuto={true}
+          />
+
+          {isSectionOrContainer && contentWidthMode !== "full" && contentWidthMode !== "100%" ? (
+            <UnitControl
+              key={`${node.id}-inner-content-width-${device}`}
+              label="Inner Content Max Width"
+              value={innerContentWidthValue}
+              onChange={updateInnerContentWidth}
+              placeholder="1200px"
+              allowAuto={false}
+            />
+          ) : null}
           
           <UnitControl
             key={`${node.id}-layout-height-${device}`}
             label="Height"
             value={String(getResponsiveValue(node.styles.height, device) || "")}
             onChange={(value) => updateResponsiveStyle("height", value)}
+            placeholder="auto"
+            allowAuto={true}
+          />
+          <UnitControl
+            key={`${node.id}-layout-min-height-${device}`}
+            label="Min Height"
+            value={String(getResponsiveValue(node.styles.minHeight, device) || "")}
+            onChange={(value) => updateResponsiveStyle("minHeight", value)}
             placeholder="auto"
             allowAuto={true}
           />
@@ -10428,6 +10726,72 @@ export default function UniversalBuilder({ target }: Props) {
                 options={["row", "column", "row dense", "column dense"].map((value) => ({ label: value, value }))}
                 onChange={(value) => updateResponsiveStyle("gridAutoFlow", value)}
               />
+              <SelectControl
+                label="Justify Items"
+                value={String(getResponsiveValue(node.styles.justifyItems, device) || "stretch")}
+                options={["start", "center", "end", "stretch"].map((value) => ({ label: value[0].toUpperCase() + value.slice(1), value }))}
+                onChange={(value) => updateResponsiveStyle("justifyItems", value)}
+              />
+              <SelectControl
+                label="Align Items"
+                value={String(getResponsiveValue(node.styles.alignItems, device) || "stretch")}
+                options={[
+                  { label: "Start", value: "start" },
+                  { label: "Center", value: "center" },
+                  { label: "End", value: "end" },
+                  { label: "Stretch", value: "stretch" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("alignItems", value)}
+              />
+              <SelectControl
+                label="Justify Content"
+                value={String(getResponsiveValue(node.styles.justifyContent, device) || "flex-start")}
+                options={[
+                  { label: "Start", value: "start" },
+                  { label: "Center", value: "center" },
+                  { label: "End", value: "end" },
+                  { label: "Space Between", value: "space-between" },
+                  { label: "Space Around", value: "space-around" },
+                  { label: "Space Evenly", value: "space-evenly" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("justifyContent", value)}
+              />
+              <SelectControl
+                label="Align Content"
+                value={String(getResponsiveValue(node.styles.alignContent, device) || "stretch")}
+                options={[
+                  { label: "Start", value: "start" },
+                  { label: "Center", value: "center" },
+                  { label: "End", value: "end" },
+                  { label: "Space Between", value: "space-between" },
+                  { label: "Space Around", value: "space-around" },
+                  { label: "Space Evenly", value: "space-evenly" },
+                  { label: "Stretch", value: "stretch" },
+                ]}
+                onChange={(value) => updateResponsiveStyle("alignContent", value)}
+              />
+              <TextControl
+                label="Grid Template Columns"
+                value={String(getResponsiveValue(node.styles.gridTemplateColumns, device) || `repeat(${gridColumns}, minmax(0, 1fr))`)}
+                onChange={(value) => updateResponsiveStyle("gridTemplateColumns", value)}
+              />
+              <TextControl
+                label="Grid Template Rows"
+                value={String(getResponsiveValue(node.styles.gridTemplateRows, device) || `repeat(${gridRows}, minmax(100px, auto))`)}
+                onChange={(value) => updateResponsiveStyle("gridTemplateRows", value)}
+              />
+              <UnitControl
+                label="Auto Columns"
+                value={String(getResponsiveValue(node.styles.gridAutoColumns, device) || "auto")}
+                onChange={(value) => updateResponsiveStyle("gridAutoColumns", value)}
+                allowAuto={true}
+              />
+              <UnitControl
+                label="Auto Rows"
+                value={String(getResponsiveValue(node.styles.gridAutoRows, device) || "auto")}
+                onChange={(value) => updateResponsiveStyle("gridAutoRows", value)}
+                allowAuto={true}
+              />
             </>
           ) : null}
 
@@ -10458,43 +10822,127 @@ export default function UniversalBuilder({ target }: Props) {
           </div>
         </ControlGroup>
 
-        {! ["section", "inner-section", "container", "column"].includes(node.type) ? (
-          <ControlGroup title="Flex Child">
-            <div className={styles.inspectorControlStack}>
-              <TextControl label="Grow" value={String(getResponsiveValue(node.styles.flexGrow, device) || "")} onChange={(value) => updateResponsiveStyle("flexGrow", value)} />
-              <TextControl label="Shrink" value={String(getResponsiveValue(node.styles.flexShrink, device) || "")} onChange={(value) => updateResponsiveStyle("flexShrink", value)} />
-              <UnitControl label="Basis" value={String(getResponsiveValue(node.styles.flexBasis, device) || "")} onChange={(value) => updateResponsiveStyle("flexBasis", value)} />
-              <TextControl label="Order" value={String(getResponsiveValue(node.styles.order, device) || "")} onChange={(value) => updateResponsiveStyle("order", value)} />
-              <SegmentedControl
-                label="Align Self"
-                value={String(getResponsiveValue(node.styles.alignSelf, device) || "auto")}
-                options={[
-                  { label: "", value: "auto", title: "Auto", icon: "CircleDot" },
-                  { label: "", value: "flex-start", title: "Start", icon: "AlignStartVertical" },
-                  { label: "", value: "center", title: "Center", icon: "AlignCenterVertical" },
-                  { label: "", value: "flex-end", title: "End", icon: "AlignEndVertical" },
-                  { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
-                  { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
-                ]}
-                onChange={(value) => updateResponsiveStyle("alignSelf", value)}
-              />
-              <SelectControl
-                label="Size"
-                value={Number(getResponsiveValue(node.styles.flexGrow, device)) > 0
-                  ? Number(getResponsiveValue(node.styles.flexShrink, device)) > 0 ? "both" : "grow"
-                  : Number(getResponsiveValue(node.styles.flexShrink, device)) > 0 ? "shrink" : "default"}
-                options={[
-                  { label: "Default", value: "default" },
-                  { label: "Grow", value: "grow" },
-                  { label: "Shrink", value: "shrink" },
-                  { label: "Grow and Shrink", value: "both" },
-                ]}
-                onChange={(value) => updateResponsiveStyles([
-                  ["flexGrow", value === "grow" || value === "both" ? "1" : "0"],
-                  ["flexShrink", value === "shrink" || value === "both" ? "1" : "0"],
-                ])}
-              />
-            </div>
+        {Boolean(selectedParent) && selectedParentDisplay === "flex" ? (() => {
+          const flexGrowRaw = getResponsiveValue(node.styles.flexGrow, device);
+          const flexShrinkRaw = getResponsiveValue(node.styles.flexShrink, device);
+          const flexBasisValue = String(getResponsiveValue(node.styles.flexBasis, device) || "").trim();
+          const flexWidthValue = String(getResponsiveValue(node.styles.width, device) || "").trim();
+          const hasFixedBasis = Boolean(
+            flexBasisValue && !["auto", "0%"].includes(flexBasisValue.toLowerCase()),
+          );
+          const flexBasisMode = hasFixedBasis ? "custom" : "default";
+          const hasSavedFlexSize = flexGrowRaw !== undefined && flexGrowRaw !== null || flexShrinkRaw !== undefined && flexShrinkRaw !== null;
+          const flexGrowValue = Number(flexGrowRaw ?? (flexWidthValue && flexWidthValue !== "auto" ? 0 : 1));
+          const flexShrinkValue = Number(flexShrinkRaw ?? (flexWidthValue && flexWidthValue !== "auto" ? 0 : 1));
+          const flexSizeMode = !hasSavedFlexSize ? "default" :
+            flexGrowValue === 1 && flexShrinkValue === 0 ? "grow" :
+            flexGrowValue === 0 && flexShrinkValue === 1 ? "shrink" :
+            flexGrowValue === 0 && flexShrinkValue === 0 ? "none" : "custom";
+          const orderRaw = String(getResponsiveValue(node.styles.order, device) ?? "").trim();
+          const orderNumber = Number(orderRaw || 0);
+          const orderMode = orderNumber <= -99999 ? "start" : orderNumber >= 99999 ? "end" : orderRaw && orderRaw !== "0" ? "custom" : "default";
+
+          return (
+            <ControlGroup title="Flex Child">
+              <div className={styles.inspectorControlStack}>
+                <SelectControl
+                  label="Flex Basis"
+                  value={flexBasisMode}
+                  options={[
+                    { label: "Default", value: "default" },
+                    { label: "Custom", value: "custom" },
+                  ]}
+                  onChange={(value) => updateResponsiveStyle("flexBasis", value === "custom" ? (flexBasisValue && flexBasisValue !== "0%" && flexBasisValue !== "auto" ? flexBasisValue : flexWidthValue && flexWidthValue !== "auto" ? flexWidthValue : "25%") : "auto")}
+                />
+                {flexBasisMode === "custom" ? (
+                  <UnitControl
+                    label="Custom Width"
+                    value={flexBasisValue}
+                    onChange={(value) => updateResponsiveStyle("flexBasis", value)}
+                    placeholder="25% / 240px"
+                    allowAuto={false}
+                  />
+                ) : null}
+                <SegmentedControl
+                  label="Align Self"
+                  value={String(getResponsiveValue(node.styles.alignSelf, device) || "auto")}
+                  options={[
+                    { label: "", value: "auto", title: "Auto", icon: "CircleDot" },
+                    { label: "", value: "flex-start", title: "Start", icon: "AlignStartVertical" },
+                    { label: "", value: "center", title: "Center", icon: "AlignCenterVertical" },
+                    { label: "", value: "flex-end", title: "End", icon: "AlignEndVertical" },
+                    { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
+                  ]}
+                  onChange={(value) => updateResponsiveStyle("alignSelf", value)}
+                />
+                <SelectControl
+                  label="Order"
+                  value={orderMode}
+                  options={[
+                    { label: "Default", value: "default" },
+                    { label: "Start", value: "start" },
+                    { label: "End", value: "end" },
+                    { label: "Custom", value: "custom" },
+                  ]}
+                  onChange={(value) => updateResponsiveStyle("order", value === "start" ? "-99999" : value === "end" ? "99999" : value === "custom" ? (orderRaw && orderRaw !== "-99999" && orderRaw !== "99999" ? orderRaw : "1") : "0")}
+                />
+                {orderMode === "custom" ? (
+                  <TextControl label="Custom Order" value={orderRaw} onChange={(value) => updateResponsiveStyle("order", value)} />
+                ) : null}
+                <SelectControl
+                  label="Size"
+                  value={flexSizeMode}
+                  options={[
+                    { label: "Default", value: "default" },
+                    { label: "None", value: "none" },
+                    { label: "Grow", value: "grow" },
+                    { label: "Shrink", value: "shrink" },
+                    { label: "Custom", value: "custom" },
+                  ]}
+                  onChange={(value) => {
+                    if (value === "grow") updateResponsiveStyles([["flexGrow", "1"], ["flexShrink", "0"]]);
+                    else if (value === "shrink") updateResponsiveStyles([["flexGrow", "0"], ["flexShrink", "1"]]);
+                    else if (value === "none") updateResponsiveStyles([["flexGrow", "0"], ["flexShrink", "0"]]);
+                    else if (value === "default") updateResponsiveStyles([
+                      ["flexGrow", flexWidthValue && flexWidthValue !== "auto" ? "0" : "1"],
+                      ["flexShrink", flexWidthValue && flexWidthValue !== "auto" ? "0" : "1"],
+                    ]);
+                    else updateResponsiveStyles([["flexGrow", String(Number.isFinite(flexGrowValue) ? flexGrowValue : 1)], ["flexShrink", String(Number.isFinite(flexShrinkValue) ? flexShrinkValue : 1)]]);
+                  }}
+                />
+                {flexSizeMode === "custom" ? (
+                  <>
+                    <TextControl label="Flex Grow" value={String(flexGrowRaw ?? "1")} onChange={(value) => updateResponsiveStyle("flexGrow", value)} />
+                    <TextControl label="Flex Shrink" value={String(flexShrinkRaw ?? "1")} onChange={(value) => updateResponsiveStyle("flexShrink", value)} />
+                  </>
+                ) : null}
+              </div>
+            </ControlGroup>
+          );
+        })() : null}
+
+        {Boolean(selectedParent) && selectedParentDisplay === "grid" ? (
+          <ControlGroup title="Grid Item">
+            <SelectControl
+              label="Justify Self"
+              value={String(getResponsiveValue(node.styles.justifySelf, device) || "stretch")}
+              options={["start", "center", "end", "stretch"].map((value) => ({ label: value[0].toUpperCase() + value.slice(1), value }))}
+              onChange={(value) => updateResponsiveStyle("justifySelf", value)}
+            />
+            <SelectControl
+              label="Align Self"
+              value={String(getResponsiveValue(node.styles.alignSelf, device) || "auto")}
+              options={[
+                { label: "Auto", value: "auto" },
+                { label: "Start", value: "start" },
+                { label: "Center", value: "center" },
+                { label: "End", value: "end" },
+                { label: "Stretch", value: "stretch" },
+              ]}
+              onChange={(value) => updateResponsiveStyle("alignSelf", value)}
+            />
+            <TextControl label="Grid Column" value={String(getResponsiveValue(node.styles.gridColumn, device) || "")} onChange={(value) => updateResponsiveStyle("gridColumn", value)} />
+            <TextControl label="Grid Row" value={String(getResponsiveValue(node.styles.gridRow, device) || "")} onChange={(value) => updateResponsiveStyle("gridRow", value)} />
           </ControlGroup>
         ) : null}
       </>
@@ -13341,7 +13789,16 @@ export default function UniversalBuilder({ target }: Props) {
                       ))}
                     </div>
 
-                    {selectedNode.type === "form" ? (
+                    {selectedNode.type === "lead-generation-form" ? (
+                      <>
+                        {activeInspectorTab === "content" ? (
+                          <p style={{ margin: "8px 0", color: "#64748b", fontSize: 12, lineHeight: 1.6 }}>
+                            This widget uses the Connect Lead Generation plugin. Manage its fields, City source, Connection Type options and thank-you redirect in Admin → Lead Generation.
+                          </p>
+                        ) : null}
+                        {activeInspectorTab === "advanced" ? renderAdvancedPanel() : null}
+                      </>
+                    ) : selectedNode.type === "form" ? (
                       <>
                         <BuilderFormControls
                           formId={String(selectedNode.props.formId || "")}
@@ -13427,16 +13884,9 @@ export default function UniversalBuilder({ target }: Props) {
               <span className={styles.canvasHint}>
                 {device.toUpperCase()} Â· Select any element to edit; drag its box to move; right-click for actions
               </span>
-              <button
-                type="button"
-                onClick={addSection}
-                style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 34, padding: "0 12px", border: "1px solid #b9d3f2", borderRadius: 7, background: "#eff6ff", color: "#174f91", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
-              >
-                <Plus size={15} /> Add Section
-              </button>
             </div>
 
-            <div className={styles.canvasScroll}>
+            <div ref={canvasScrollRef} className={styles.canvasScroll}>
               <div
                 className={`${styles.canvas} ${
                   device === "tablet"
@@ -13445,40 +13895,47 @@ export default function UniversalBuilder({ target }: Props) {
                       ? styles.canvasMobile
                       : ""
                 }`}
+                style={{
+                  width: `${canvasBaseWidth}px`,
+                  maxWidth: "none",
+                  zoom: canvasFitScale,
+                }}
+                data-builder-canvas-width={canvasBaseWidth}
+                data-builder-canvas-scale={canvasFitScale.toFixed(3)}
               >
                 {renderGlobalTemplatePreview("Header", currentGlobalTemplatePreviews?.header || null)}
 
                 <DropArea id="root" className={styles.canvasElements}>
                   {layout.root.length === 0 ? (
-                    <div className={styles.emptyCanvas}>
+                    <div className={`${styles.emptyCanvas} ${styles.emptyCanvasDropzone}`}>
+                      <span className={styles.emptyCanvasEyebrow}>START BUILDING</span>
                       <button
                         type="button"
-                        className={styles.emptyCanvasIcon}
-                        title="Add a Section or Grid"
-                        aria-label="Add a Section or Grid"
-                        onClick={addSection}
+                        className={`${styles.canvasAddSectionButton} ${styles.canvasAddSectionButtonLarge}`}
+                        title="Add a Section"
+                        aria-label="Add a Section"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          addSection();
+                        }}
                       >
-                        <Plus size={25} />
+                        <span className={styles.canvasAddSectionIcon}>
+                          <Plus size={21} aria-hidden="true" />
+                        </span>
+                        <span>Add Section</span>
                       </button>
-
-                      <h2>Start building your {target.kind}</h2>
-
-                      <p>Drag a Section, Container or widget here.</p>
-
-                      <div style={{ display: "flex", justifyContent: "center", gap: 9, flexWrap: "wrap" }}>
-                        <button type="button" onClick={addSection}>
-                          <Plus size={14} /> Add First Section
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePanel("widgets");
-                            setElementTab("widgets");
-                          }}
-                        >
-                          Browse Elements
-                        </button>
-                      </div>
+                      <p>Choose a Flexbox or Grid structure to start your {target.kind}.</p>
+                      <button
+                        type="button"
+                        className={styles.emptyBrowseElementsButton}
+                        onClick={() => {
+                          setActivePanel("widgets");
+                          setElementTab("widgets");
+                        }}
+                      >
+                        Browse Elements
+                      </button>
                     </div>
                   ) : (
                     <SortableContext
@@ -13505,30 +13962,32 @@ export default function UniversalBuilder({ target }: Props) {
                           }}
                           onContextMenu={openNodeContextMenu}
                           onAddLayout={openNestedLayoutPicker}
-                          onDelete={deleteNode} onResizeContainers={resizeContainerPair}
+                          onDelete={deleteNode}
+                          onResizeContainers={resizeContainerPair}
                         />
                       ))}
                     </SortableContext>
                   )}
-                  {target.kind === "header" ? (
-                    <div className={styles.headerPagePreview} data-builder-preview-only="true">
-                      <div className={styles.headerPagePreviewNote}>
-                        SCROLL PREVIEW Â· Sample page content Â· Not saved in the Header template
-                      </div>
-                      <section className={styles.headerPagePreviewHero}>
-                        <span>CONNECT BROADBAND</span>
-                        <h2>Experience high-speed connectivity</h2>
-                        <p>Scroll this preview. A Sticky Top header should remain visible while this sample page moves underneath it.</p>
-                      </section>
-                      <div className={styles.headerPagePreviewCards}>
-                        <article><strong>Fast Fiber Internet</strong><p>Sample content to test the sticky header while scrolling the page.</p></article>
-                        <article><strong>Reliable Connectivity</strong><p>This preview is only for the editor and is never saved to your website.</p></article>
-                        <article><strong>Plans for Every Home</strong><p>Keep scrolling to confirm the header stays at the top of the preview.</p></article>
-                      </div>
-                      <div className={styles.headerPagePreviewLong}>
-                        <h3>Page scroll area</h3>
-                        <p>The Header template ends above. This sample area is intentionally tall so sticky behavior can be checked in the Builder canvas.</p>
-                      </div>
+                  {layout.root.length > 0 ? (
+                    <div className={styles.canvasInsertControl}>
+                      <span className={styles.canvasInsertRule} aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={styles.canvasAddSectionButton}
+                        title="Add a Section after the last element"
+                        aria-label="Add a Section after the last element"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          addSection(layout.root.length);
+                        }}
+                      >
+                        <span className={styles.canvasAddSectionIcon}>
+                          <Plus size={14} aria-hidden="true" />
+                        </span>
+                        <span>Add Section</span>
+                      </button>
+                      <span className={styles.canvasInsertRule} aria-hidden="true" />
                     </div>
                   ) : null}
                 </DropArea>
@@ -14050,3 +14509,5 @@ export default function UniversalBuilder({ target }: Props) {
 // ELEMENTOR SIZE CONTROLS + DIMENSION INDICATORS V5 START
 
 // CONNECT_BUILDER_ELEMENTOR_LAYOUT_CLEANUP_V1
+/* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 START */
+// CONNECT_BUILDER_ELEMENTOR_LAYOUT_PARITY_V2

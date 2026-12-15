@@ -883,6 +883,14 @@ export const BUILDER_WIDGETS: BuilderWidgetDefinition[] = [
     defaultProps: { formId: "" },
   },
   {
+    type: "lead-generation-form",
+    label: "New Connection Form",
+    description: "Connect Broadband new-connection lead form",
+    category: "Forms",
+    icon: "ContactRound",
+    defaultProps: {},
+  },
+  {
     type: "login-form",
     label: "Login Form",
     description: "User login form",

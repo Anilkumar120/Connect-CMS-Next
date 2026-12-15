@@ -40,6 +40,7 @@ import BuilderDynamicLink from "./BuilderDynamicLink";
 import BannerSlider, { type BannerSliderSlide } from "./BannerSlider";
 import { themeIcons } from "./theme-icons";
 import PublicShortcodeWidget from "./PublicShortcodeWidget";
+import LeadGenerationForm from "@/plugins/connect-lead-generation/components/LeadGenerationForm";
 import PublicBuilderPosts from "./PublicBuilderPosts";
 import PublicBuilderPostTabs from "./PublicBuilderPostTabs";
 import PublicBuilderTabs from "./PublicBuilderTabs";
@@ -187,6 +188,7 @@ function nodeStyleForDevice(
 ): CSSProperties {
   const style: Record<string, string | number | undefined> = {};
   const s = resolveBuilderStyles(node.styles, device);
+  const declaredWidth = responsive(s.width, device);
   const put = (key: string, value: unknown) => {
     if (typeof value === "string" || typeof value === "number") {
       style[key] = value;
@@ -194,7 +196,7 @@ function nodeStyleForDevice(
   };
 
   for (const [key, value] of Object.entries({
-    width: responsive(s.width, device),
+    width: declaredWidth,
     height: responsive(s.height, device),
     minWidth: responsive(s.minWidth, device),
     maxWidth: responsive(s.maxWidth, device),
@@ -203,6 +205,8 @@ function nodeStyleForDevice(
     display: responsive(s.display, device),
     flexDirection: responsive(s.direction, device),
     justifyContent: responsive(s.justifyContent, device),
+    justifyItems: responsive(s.justifyItems, device),
+    justifySelf: responsive(s.justifySelf, device),
     alignItems: responsive(s.alignItems, device),
     alignContent: responsive(s.alignContent, device),
     alignSelf: responsive(s.alignSelf, device),
@@ -262,14 +266,36 @@ function nodeStyleForDevice(
   const widthMode = responsive(node.advanced?.widthMode, device);
   if (widthMode === "inline") put("width", "fit-content");
   if (widthMode === "full") put("width", "100%");
-  if (widthMode === "default") {
-    // Match the Admin canvas: Default clears any inherited width so inline widgets size to content.
+  if (widthMode === "default" && !String(declaredWidth ?? "").trim()) {
+    // Default clears an empty width override, but preserves an explicitly saved Layout > Width.
     delete style.width;
+  }
+
+  // Preserve older boxed Section/Container widths until a dedicated outer Width is saved.
+  if (
+    (!widthMode || widthMode === "default") &&
+    !String(declaredWidth ?? "").trim() &&
+    ["section", "inner-section", "container"].includes(node.type)
+  ) {
+    const layoutProps = resolveBuilderProps(node.props, device);
+    const contentWidth = String(layoutProps.contentWidth || "boxed").trim().toLowerCase();
+    const legacyWidth = layoutProps.containerWidth;
+    if (
+      contentWidth !== "full" &&
+      contentWidth !== "100%" &&
+      (typeof legacyWidth === "string" || typeof legacyWidth === "number") &&
+      String(legacyWidth).trim()
+    ) {
+      put("width", legacyWidth);
+    }
   }
   // BUILDER_CONTENT_WIDTH_DEFAULT_V5
 
   if (["section", "inner-section", "container", "row", "column", "grid", "sidebar"].includes(node.type)) {
     style.display = responsive(s.display, device) || (node.type === "grid" ? "grid" : "flex");
+    style.boxSizing = "border-box";
+    style.position = style.position || "relative";
+    style.margin = style.margin ?? "0px";
     if (style.display === "flex" && !style.flexDirection) {
       style.flexDirection =
         responsive(s.direction, device) || (node.type === "row" ? "row" : "column");
@@ -288,6 +314,17 @@ function nodeStyleForDevice(
       combineBuilderSpacing(responsive(s.margin, device), responsive(s.styleMargin, device)),
     ),
   );
+  const horizontalAlign = responsive(s.horizontalAlign, device);
+  if (horizontalAlign === "left") {
+    put("marginLeft", "0px");
+    put("marginRight", "auto");
+  } else if (horizontalAlign === "center") {
+    put("marginLeft", "auto");
+    put("marginRight", "auto");
+  } else if (horizontalAlign === "right") {
+    put("marginLeft", "auto");
+    put("marginRight", "0px");
+  }
   if (s.border) Object.assign(style, builderBorderToCss(s.border, device));
 
   if (s.typography) {
@@ -366,6 +403,7 @@ function layoutChildrenStyle(): CSSProperties {
     display: "var(--builder-layout-display, flex)",
     flexDirection: "var(--builder-layout-flex-direction, column)" as CSSProperties["flexDirection"],
     justifyContent: "var(--builder-layout-justify-content, flex-start)",
+    justifyItems: "var(--builder-layout-justify-items, stretch)",
     alignItems: "var(--builder-layout-align-items, stretch)",
     alignContent: "var(--builder-layout-align-content, stretch)",
     flexWrap: "var(--builder-layout-flex-wrap, nowrap)" as CSSProperties["flexWrap"],
@@ -453,6 +491,7 @@ function cssPropertyName(property: string): string {
 function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
   const rules: string[] = [];
   const layoutTypes = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
+  const rootNodeIds = new Set(nodes.map((node) => node.id));
   const devices = ["desktop", "tablet", "mobile"] as const;
 
   const cssValue = (value: unknown): string | undefined => {
@@ -515,7 +554,45 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
           add(root, cssPropertyName(property), value);
         }
       }
-      add(root, "max-width", constrainedMaxWidth(responsive(style.maxWidth, device)));
+      const combinedRootMargin = combineBuilderSpacing(
+        responsive(style.margin, device),
+        responsive(style.styleMargin, device),
+      );
+      const isZeroMargin = (value: string | undefined) =>
+        !value || /^(?:[+-]?0+(?:\.0+)?)(?:px|rem|em|%)?$/i.test(value.trim());
+      const rootWidthText = String(rawNodeStyle.width ?? "").trim().toLowerCase();
+      const isFixedExplicitLayoutWidth =
+        layoutTypes.has(node.type) &&
+        Boolean(rootWidthText) &&
+        !["100%", "auto", "fit-content", "max-content", "min-content", "initial", "inherit", "unset", "none"].includes(rootWidthText) &&
+        !/^[-+]?(?:\d+\.?\d*|\.\d+)%$/.test(rootWidthText);
+      const isFixedWidthRoot =
+        rootNodeIds.has(node.id) &&
+        ["section", "inner-section", "container"].includes(node.type) &&
+        isFixedExplicitLayoutWidth;
+      const hasExplicitHorizontalAlign = Boolean(responsive(style.horizontalAlign, device));
+
+      if (
+        isFixedWidthRoot &&
+        !hasExplicitHorizontalAlign &&
+        isZeroMargin(combinedRootMargin?.left) &&
+        isZeroMargin(combinedRootMargin?.right)
+      ) {
+        const marginTop = combinedRootMargin?.top || "0px";
+        const marginBottom = combinedRootMargin?.bottom || "0px";
+        add(root, "margin", `${marginTop} auto ${marginBottom} auto`);
+      }
+      // Fixed layout widths must never push a published page beyond its
+      // viewport. Preserve the entered width while it fits, and use it as the
+      // max-width ceiling when the viewport or parent is narrower.
+      const explicitRootMaxWidth = responsive(style.maxWidth, device);
+      add(
+        root,
+        "max-width",
+        constrainedMaxWidth(
+          explicitRootMaxWidth || (isFixedExplicitLayoutWidth ? rawNodeStyle.width : undefined),
+        ),
+      );
       add(root, "min-width", constrainedMinWidth(responsive(style.minWidth, device)));
 
       // Layout properties belong to the inner layout wrapper. The same model
@@ -527,6 +604,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(layout, "display", display);
         add(layout, "flex-direction", direction);
         add(layout, "justify-content", responsive(style.justifyContent, device) || "flex-start");
+        add(layout, "justify-items", responsive(style.justifyItems, device) || "stretch");
         add(layout, "align-items", responsive(style.alignItems, device) || "stretch");
         add(layout, "align-content", responsive(style.alignContent, device) || "stretch");
         add(layout, "flex-wrap", responsive(style.flexWrap, device) || "nowrap");
@@ -539,7 +617,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(layout, "grid-auto-rows", responsive(style.gridAutoRows, device) || "auto");
         add(layout, "grid-auto-flow", responsive(style.gridAutoFlow, device) || "row");
 
-        if (node.type === "section" || node.type === "container") {
+        if (["section", "inner-section", "container"].includes(node.type)) {
           const contentWidth = widgetProps.contentWidth || "boxed";
           const containerWidth = widgetProps.containerWidth || "1200px";
           add(layout, "width", "100%");
@@ -654,16 +732,18 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
               : (basisText || "0%");
             const gapAdjustedBasis = getGapAdjustedFlexBasis(basisCandidate);
             const flexBasis = cssValue(gapAdjustedBasis ?? basisCandidate) || "0%";
-            const flexGrow = hasCustomLayoutWidth
-              ? 0
-              : childFlexGrow !== undefined && Number.isFinite(configuredGrow)
-                ? Math.max(0, configuredGrow)
+            const flexGrow = childFlexGrow !== undefined && Number.isFinite(configuredGrow)
+              ? Math.max(0, configuredGrow)
+              : hasCustomLayoutWidth
+                ? 0
                 : 1;
             const flexShrink = gapAdjustedBasis !== null
               ? 0
               : childFlexShrink !== undefined && Number.isFinite(configuredShrink)
                 ? Math.max(0, configuredShrink)
-                : 1;
+                : hasCustomLayoutWidth
+                  ? 0
+                  : 1;
             childRules.push(
               `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{--builder-style-flex-grow:${flexGrow};--builder-style-flex-shrink:${flexShrink};--builder-style-flex-basis:${flexBasis};--builder-style-min-width:${childMinWidth};--builder-style-max-width:${childMaxWidth};box-sizing:border-box}`,
             );
@@ -2285,6 +2365,9 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     return address ? <iframe key={node.id} {...common} title="Google Maps" loading="lazy" src={`https://www.google.com/maps?q=${address}&z=${zoom}&output=embed`} style={{ ...style, width: style.width || "100%", height: style.height || stringProp("height", "350px"), border: 0 }} /> : null;
   }
   if (node.type === "login-form") return <div key={node.id} {...common}><PublicBuilderLoginForm usernameLabel={stringProp("usernameLabel", "Username or Email")} passwordLabel={stringProp("passwordLabel", "Password")} submitText={stringProp("submitText", "Log In")} rememberMe={props.rememberMe !== false} style={{ width: "100%", minWidth: 0 }} /></div>;
+  if (node.type === "lead-generation-form") {
+    return <div key={node.id} {...common}><LeadGenerationForm /></div>;
+  }
   if (node.type === "form") {
     const formId = stringProp("formId").trim();
     if (formId) {
@@ -2460,3 +2543,5 @@ export default function PublicBuilderDocument({
 /* ELEMENTOR INDEPENDENT WIDTHS + PUBLIC LAYOUT V4 START */
 
 // CONNECT_BUILDER_ELEMENTOR_LAYOUT_CLEANUP_V1
+/* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 END */
+// CONNECT_BUILDER_ELEMENTOR_LAYOUT_PARITY_V2

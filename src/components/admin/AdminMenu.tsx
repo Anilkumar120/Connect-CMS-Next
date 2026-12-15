@@ -20,6 +20,7 @@ export const adminMenu = [
   { title: "SEO Manager", href: "/admin/seo", icon: Search },
   { title: "Comments", href: "/admin/comments", icon: MessageSquare },
   { title: "Forms & Leads", href: "/admin/forms", icon: ClipboardList },
+  { title: "Lead Generation", href: "/admin/lead-generation", icon: ContactRound },
   { title: "Broadband Subscribers", href: "/admin/broadband-subscribers", icon: ContactRound },
   { title: "Payments", href: "/admin/payments", icon: CreditCard },
   { title: "Users & Roles", href: "/admin/users", icon: Users },

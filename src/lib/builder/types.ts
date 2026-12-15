@@ -183,31 +183,39 @@ export type BuilderFlexDirection =
 
 export type BuilderJustifyContent =
   | "flex-start"
+  | "start"
   | "center"
   | "flex-end"
+  | "end"
   | "space-between"
   | "space-around"
   | "space-evenly";
 
 export type BuilderAlignItems =
   | "flex-start"
+  | "start"
   | "center"
   | "flex-end"
+  | "end"
   | "stretch"
   | "baseline";
 
 export type BuilderAlignSelf =
   | "auto"
   | "flex-start"
+  | "start"
   | "center"
   | "flex-end"
+  | "end"
   | "stretch"
   | "baseline";
 
 export type BuilderAlignContent =
   | "flex-start"
+  | "start"
   | "center"
   | "flex-end"
+  | "end"
   | "space-between"
   | "space-around"
   | "space-evenly"
@@ -227,6 +235,10 @@ export type BuilderDisplay =
   | "inline-flex"
   | "inline-grid"
   | "none";
+
+export type BuilderHorizontalAlign = "left" | "center" | "right";
+
+export type BuilderGridAlignment = "start" | "center" | "end" | "stretch";
 
 export type BuilderPosition =
   | "default"
@@ -317,6 +329,9 @@ export type BuilderStyle = {
   display?: ResponsiveValue<BuilderDisplay>;
   direction?: ResponsiveValue<BuilderFlexDirection>;
   justifyContent?: ResponsiveValue<BuilderJustifyContent>;
+  justifyItems?: ResponsiveValue<BuilderGridAlignment>;
+  justifySelf?: ResponsiveValue<BuilderGridAlignment>;
+  horizontalAlign?: ResponsiveValue<BuilderHorizontalAlign>;
   alignItems?: ResponsiveValue<BuilderAlignItems>;
   alignContent?: ResponsiveValue<BuilderAlignContent>;
   alignSelf?: ResponsiveValue<BuilderAlignSelf>;
@@ -509,3 +524,4 @@ export type BuilderWidgetDefinition = {
   defaultProps: Record<string, unknown>;
   supportsChildren?: boolean;
 };
+// CONNECT_BUILDER_ELEMENTOR_LAYOUT_TYPES_V2

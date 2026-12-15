@@ -75,6 +75,32 @@ enum CommentStatus {
   SPAM
 }
 
+model LeadGenerationLead {
+  id                       Int      @id @default(autoincrement())
+  name                     String   @db.VarChar(160)
+  mobile                   String   @db.VarChar(16)
+  email                    String?  @db.VarChar(254)
+  city                     String   @db.VarChar(120)
+  customerType             String   @db.VarChar(20)
+  connectionType           String   @db.VarChar(80)
+  pageId                   String   @default("new") @db.VarChar(100)
+  referer                  String?  @db.VarChar(1000)
+  utmSource                String?  @db.VarChar(255)
+  utmMedium                String?  @db.VarChar(255)
+  utmCampaign              String?  @db.VarChar(255)
+  status                   String   @default("NEW") @db.VarChar(24)
+  integrationStatus        String   @default("NOT_CONFIGURED") @db.VarChar(32)
+  integrationMessage       String?  @db.VarChar(500)
+  integrationResponseCode  Int?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([mobile, createdAt])
+  @@index([status, createdAt])
+  @@index([integrationStatus, createdAt])
+}
+
 model PaymentGatewayConfig {
   id                 String   @id @default(cuid())
   code               String   @unique @db.VarChar(50)

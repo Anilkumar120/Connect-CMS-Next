@@ -4,16 +4,17 @@
 
 This source snapshot consolidates the latest available Connect Broadband project archive with the Builder changes created during this conversation:
 
-- Elementor-style layout hierarchy and 63-item widget insertion palette from 67 registered widget definitions. Four helper/legacy node types (`row`, `column`, `sidebar`, `star-rating`) remain available to load older documents but are hidden from new widget insertion.
+- Elementor-style layout hierarchy and 64-item widget insertion palette from 68 registered widget definitions, including the Connect New Connection Form widget. Four helper/legacy node types (`row`, `column`, `sidebar`, `star-rating`) remain available to load older documents but are hidden from new widget insertion.
 - Admin Builder shell route handling and cleanup of the unused legacy Admin PageBuilder component and duplicate renderer module.
 - Shared Canvas/Public rendering fixes for Image, Image Box, Lottie, Google Maps zoom, Price Table featured styling, Loop Carousel responsive slide basis, and Post widgets.
 - Image Box Upload/Media Library/Remove/URL/Alt Text controls and Description typography, font token, and legacy `src` compatibility.
 - Form field repeater with add/duplicate/delete/reorder, responsive field widths, multi-select, reCAPTCHA v2/v3, Honeypot, multi-step fields, submit button layout/style, form styling, public form rendering and submission APIs.
 - Form preview data uses the shared `FormField[]` type rather than `unknown[]`.
+- The Connect New Connection Form widget is registered in the Forms palette and shares its plugin-owned public renderer.
 
 ## Checks completed in the consolidation environment
 
-- Builder static parity audit: passed (67 registered / 63 exposed / 4 internal).
+- Builder static parity audit: passed (68 registered / 64 exposed / 4 internal).
 - Form static parity audit: passed (24 checks).
 - Image Box static audit: passed.
 - Form preview type contract audit: passed (4 checks).

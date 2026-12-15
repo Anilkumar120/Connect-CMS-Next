@@ -40,7 +40,7 @@ This pass audits the custom Next.js builder, not the WordPress Elementor plugin 
 
 ## Widget availability and retained compatibility
 
-- The project has 67 registered widget/node definitions and exposes 63 insertable widgets.
+- The project has 68 registered widget/node definitions and exposes 64 insertable widgets.
 - Four internal/compatibility types stay hidden from new insertions: `row`, `column`, `sidebar` (project-specific slot), and `star-rating` (duplicate of Rating). Existing saved nodes remain supported.
 - Layout nodes include Section, Container and Grid (legacy Inner Section remains supported). Widget inspector tabs are Content, Style and Advanced; layout nodes use Layout, Style and Advanced.
 - The builder's desktop/tablet/mobile editing modes use 768px and 390px canvas previews. Public responsive style output uses tablet media from 768px–1024px and mobile at <=767px; per-device props/styles are emitted through responsive CSS rules.

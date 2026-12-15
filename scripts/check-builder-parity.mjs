@@ -32,11 +32,11 @@ const internalTypes = new Set(
 );
 const palette = definitions.filter(({ type }) => !internalTypes.has(type));
 
-if (definitions.length !== 67) {
-  fail(`expected the audited 67 widget definitions, found ${definitions.length}`);
+if (definitions.length !== 68) {
+  fail(`expected the audited 68 widget definitions, found ${definitions.length}`);
 }
-if (palette.length !== 63) {
-  fail(`expected 63 insertable widgets after internal compatibility filtering, found ${palette.length}`);
+if (palette.length !== 64) {
+  fail(`expected 64 insertable widgets after internal compatibility filtering, found ${palette.length}`);
 }
 
 for (const { type } of definitions) {
