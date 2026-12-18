@@ -582,8 +582,10 @@ export async function POST(request: NextRequest) {
           });
 
           return restoredDocument;
-        },
-      );
+        }, {
+          maxWait: 10_000,
+          timeout: 20_000,
+        });
 
       return NextResponse.json({
         success: true,
@@ -816,6 +818,9 @@ export async function POST(request: NextRequest) {
         }
 
         return document;
+      }, {
+        maxWait: 10_000,
+        timeout: 20_000,
       });
 
     return NextResponse.json({

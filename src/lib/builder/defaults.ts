@@ -92,10 +92,20 @@ export function createDefaultNode(
       },
       padding: {
         desktop: {
-          top: "10px",
-          right: "10px",
-          bottom: "10px",
-          left: "10px",
+          top: isLayout ? "10px" : "0px",
+          right: isLayout ? "10px" : "0px",
+          bottom: isLayout ? "10px" : "0px",
+          left: isLayout ? "10px" : "0px",
+          unit: "px",
+          linked: true,
+        },
+      },
+      margin: {
+        desktop: {
+          top: "0px",
+          right: "0px",
+          bottom: "0px",
+          left: "0px",
           unit: "px",
           linked: true,
         },

@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Copy, Plus, Save, Trash2 } from "lucide-react";
 import type { FormField } from "@/lib/forms";
 import styles from "./BuilderFormControls.module.css";
 import BuilderRichTextEditor from "@/components/admin/BuilderRichTextEditor";
+import BuilderColorPicker from "@/components/admin/BuilderColorPicker";
 
 type FormOption = { id: string; title: string; slug: string; status?: string };
 type GlobalColorOption = { id: string; name: string; value: string };
@@ -116,6 +117,7 @@ const DEFAULT_STYLES: Record<string, unknown> = {
   buttonLetterSpacing: "0px",
   buttonTextTransform: "none",
   buttonWidth: "auto",
+  buttonTopGap: "24px",
   buttonAlignment: "left",
   successMessageColor: "#067647",
   errorMessageColor: "#b42318",
@@ -293,10 +295,7 @@ function ColorField({
           {globalColors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       ) : null}
-      <div className={styles.colorInputs}>
-        <input type="color" value={/^#[\da-f]{6}$/i.test(resolvedColor) ? resolvedColor : "#ffffff"} onChange={(event) => onChange(event.target.value)} />
-        <input style={controlStyle} value={color} onChange={(event) => onChange(event.target.value)} />
-      </div>
+      <BuilderColorPicker label={label} value={resolvedColor} onChange={onChange} />
     </div>
   );
 }
@@ -914,6 +913,7 @@ export default function BuilderFormControls({
                 <ColorField label="Border Color" value={formStyles.buttonBorderColor} onChange={(value) => patchStyle("buttonBorderColor", value)} globalColors={globalColors} />
                 <TextField label="Border Radius" value={formStyles.buttonBorderRadius} onChange={(value) => patchStyle("buttonBorderRadius", value)} />
                 <TextField label="Padding" value={formStyles.buttonPadding} onChange={(value) => patchStyle("buttonPadding", value)} />
+                <TextField label="Gap Above Submit Button" value={formStyles.buttonTopGap} onChange={(value) => patchStyle("buttonTopGap", value)} />
                 <FontField label="Font Family" value={formStyles.buttonFontFamily} onChange={(value) => patchStyle("buttonFontFamily", value)} globalFonts={globalFonts} />
                 <TextField label="Font Size" value={formStyles.buttonFontSize} onChange={(value) => patchStyle("buttonFontSize", value)} />
                 <SelectField label="Font Weight" value={formStyles.buttonFontWeight} onChange={(value) => patchStyle("buttonFontWeight", value)} options={["400", "500", "600", "700", "800", "900"].map((value) => ({ label: value, value }))} />

@@ -1,5 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- CMS media URLs and intrinsic dimensions are dynamic. */
-import { useId, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useId, type CSSProperties, type ReactNode } from "react";
 
 import sanitizeHtml from "sanitize-html";
 import { sanitizeBuilderRichText } from "@/lib/builder/rich-text";
@@ -44,6 +44,7 @@ import LeadGenerationForm from "@/plugins/connect-lead-generation/components/Lea
 import PublicBuilderPosts from "./PublicBuilderPosts";
 import PublicBuilderPostTabs from "./PublicBuilderPostTabs";
 import PublicBuilderTabs from "./PublicBuilderTabs";
+import PublicSocialIconLink from "./PublicSocialIconLink";
 import PublicCountdownWidget from "./PublicCountdownWidget";
 import PublicAnimatedHeadline from "./PublicAnimatedHeadline";
 import PublicShareButtons from "./PublicShareButtons";
@@ -180,6 +181,73 @@ function backgroundStyle(
     style.backgroundBlendMode = background.blendMode as CSSProperties["backgroundBlendMode"];
   }
   return style;
+}
+
+function splitPublicMarginTokens(value: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let depth = 0;
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (quote) {
+      token += character;
+      if (character === quote && value[index - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      token += character;
+      continue;
+    }
+    if (character === "(") depth += 1;
+    else if (character === ")") depth = Math.max(0, depth - 1);
+    if (/\s/.test(character) && depth === 0) {
+      if (token) tokens.push(token);
+      token = "";
+      continue;
+    }
+    token += character;
+  }
+  if (token) tokens.push(token);
+  return tokens;
+}
+
+function applyPublicSocialIconsAlignment(
+  style: Record<string, string | number | undefined>,
+  props: Record<string, unknown>,
+): void {
+  const tokens = splitPublicMarginTokens(String(style.margin ?? "0px"));
+  const values = tokens.length === 1
+    ? [tokens[0], tokens[0], tokens[0], tokens[0]]
+    : tokens.length === 2
+      ? [tokens[0], tokens[1], tokens[0], tokens[1]]
+      : tokens.length === 3
+        ? [tokens[0], tokens[1], tokens[2], tokens[1]]
+        : [tokens[0] || "0px", tokens[1] || "0px", tokens[2] || "0px", tokens[3] || "0px"];
+
+  let [top, right, bottom, left] = values;
+  top = String(style.marginTop ?? top);
+  right = String(style.marginRight ?? right);
+  bottom = String(style.marginBottom ?? bottom);
+  left = String(style.marginLeft ?? left);
+
+  const horizontal = String(props.horizontalAlignment || props.alignment || "inherit");
+  const vertical = String(props.verticalAlignment || "inherit");
+  if (horizontal === "left") { left = "0px"; right = "auto"; }
+  else if (horizontal === "center") { left = "auto"; right = "auto"; }
+  else if (horizontal === "right") { left = "auto"; right = "0px"; }
+
+  if (vertical === "top") { top = "0px"; bottom = "auto"; }
+  else if (vertical === "center") { top = "auto"; bottom = "auto"; }
+  else if (vertical === "bottom") { top = "auto"; bottom = "0px"; }
+
+  // Keep margin as one shorthand so React never receives conflicting margin + side props.
+  style.margin = `${top} ${right} ${bottom} ${left}`;
+  delete style.marginTop;
+  delete style.marginRight;
+  delete style.marginBottom;
+  delete style.marginLeft;
 }
 
 function nodeStyleForDevice(
@@ -325,6 +393,9 @@ function nodeStyleForDevice(
     put("marginLeft", "auto");
     put("marginRight", "0px");
   }
+  if (node.type === "social-icons") {
+    applyPublicSocialIconsAlignment(style, resolveBuilderProps(node.props, device));
+  }
   if (s.border) Object.assign(style, builderBorderToCss(s.border, device));
 
   if (s.typography) {
@@ -415,6 +486,9 @@ function layoutChildrenStyle(): CSSProperties {
     gridAutoRows: "var(--builder-layout-grid-auto-rows, auto)",
     gridAutoFlow: "var(--builder-layout-grid-auto-flow, row)",
     width: "var(--builder-layout-width, 100%)",
+    // CONNECT_PUBLIC_FLEX_ALIGNMENT_FILL_V1: height is enabled only for vertical Flex layouts via responsive CSS variables.
+    height: "var(--builder-layout-height, auto)",
+    minHeight: "var(--builder-layout-min-height, auto)",
     maxWidth: "var(--builder-layout-max-width, 100%)",
     marginLeft: "var(--builder-layout-margin-left, 0px)",
     marginRight: "var(--builder-layout-margin-right, 0px)",
@@ -494,6 +568,43 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
   const rootNodeIds = new Set(nodes.map((node) => node.id));
   const devices = ["desktop", "tablet", "mobile"] as const;
 
+  // BUILDER_NODE_STYLE_VARIABLE_SCOPE_V1
+  // CSS custom properties inherit by default. A nested Builder node must not
+  // accidentally reuse its parent's margin, padding, gap, width, background,
+  // flex or alignment variables. Normal inherited typography/color remain
+  // inherited through their real CSS properties and existing var() fallbacks.
+  const nodeScopedStyleVariables = [
+    "align-content", "align-items", "align-self", "background-attachment",
+    "background-color", "background-image", "background-position", "background-repeat", "background-size",
+    "border-bottom-color", "border-bottom-style", "border-bottom-width",
+    "border-left-color", "border-left-style", "border-left-width",
+    "border-radius", "border-right-color", "border-right-style", "border-right-width",
+    "border-top-color", "border-top-style", "border-top-width", "box-shadow",
+    "display", "filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap",
+    "gap", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
+    "grid-row", "grid-template-columns", "grid-template-rows", "height", "justify-content",
+    "justify-items", "justify-self", "margin", "max-height", "max-width", "min-height", "min-width",
+    "mix-blend-mode", "opacity", "order", "overflow", "padding", "position", "row-gap", "column-gap",
+    "clip-path", "transform", "transform-origin", "transition", "transition-duration",
+    "width", "z-index", "top", "right", "bottom", "left",
+  ] as const;
+  const layoutScopedStyleVariables = [
+    "align-content", "align-items", "column-gap", "display", "flex-direction", "flex-wrap",
+    "gap", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-template-columns",
+    "grid-template-rows", "justify-content", "justify-items", "margin-left", "margin-right",
+    "max-width", "min-height", "row-gap", "width", "height",
+  ] as const;
+  const nodeScopeDeclarations = nodeScopedStyleVariables
+    .map((property) => `--builder-style-${property}:initial`)
+    .join(";");
+  const layoutScopeDeclarations = layoutScopedStyleVariables
+    .map((property) => `--builder-layout-${property}:initial`)
+    .join(";");
+  // These reset rules are emitted before per-node responsive rules below.
+  // Node-specific values later in the stylesheet override the reset at equal specificity.
+  rules.push(`${documentSelector} [data-builder-node-id]{${nodeScopeDeclarations}}`);
+  rules.push(`${documentSelector} [data-builder-layout-children]{${layoutScopeDeclarations}}`);
+
   const cssValue = (value: unknown): string | undefined => {
     if (typeof value !== "string" && typeof value !== "number") return undefined;
     const normalized = String(value).trim();
@@ -552,6 +663,73 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
           add(root, "display", hidden ? "none" : "block");
         } else {
           add(root, cssPropertyName(property), value);
+        }
+      }
+      // CONNECT_PUBLIC_BUTTON_NODE_STYLE_SCOPE_V1
+      // Button defaults are defined on the Button node itself. Without this,
+      // inherited --builder-style-* variables from a parent Container/Section
+      // can accidentally replace the Button widget defaults in Public View.
+      if (node.type === "button") {
+        const buttonDefaultVariables: Record<string, string> = {
+          display: "inline-flex",
+          flexDirection: widgetProps.iconPosition === "after" ? "row-reverse" : "row",
+          alignItems: "center",
+          justifyContent: "center",
+          width: "fit-content",
+          minWidth: "0px",
+          maxWidth: "100%",
+          height: "auto",
+          flexGrow: "0",
+          flexShrink: "1",
+          flexBasis: "auto",
+          alignSelf: "auto",
+          padding: "10px 18px",
+          margin: "0px",
+          borderRadius: "5px",
+          borderTopStyle: "none",
+          borderRightStyle: "none",
+          borderBottomStyle: "none",
+          borderLeftStyle: "none",
+          borderTopWidth: "0px",
+          borderRightWidth: "0px",
+          borderBottomWidth: "0px",
+          borderLeftWidth: "0px",
+          borderTopColor: "transparent",
+          borderRightColor: "transparent",
+          borderBottomColor: "transparent",
+          borderLeftColor: "transparent",
+          backgroundColor: "#0c2f55",
+          backgroundImage: "none",
+          backgroundPosition: "center",
+          backgroundSize: "auto",
+          backgroundRepeat: "repeat",
+          backgroundAttachment: "scroll",
+          color: "#ffffff",
+          fontFamily: "inherit",
+          fontSize: "13px",
+          fontWeight: "600",
+          lineHeight: "inherit",
+          letterSpacing: "inherit",
+          textAlign: "center",
+          textTransform: "inherit",
+          textDecoration: "none",
+          boxShadow: "none",
+          opacity: "1",
+          transform: "none",
+          transformOrigin: "center center",
+          transition: "none",
+        };
+        for (const [property, fallback] of Object.entries(buttonDefaultVariables)) {
+          const cssProperty = cssPropertyName(property);
+          if (!root.has(cssProperty)) root.set(cssProperty, fallback);
+        }
+        // Canvas Button has no extra icon gap unless the widget explicitly sets one.
+        const configuredIconGap = widgetProps.iconGap;
+        const iconGapValue = typeof configuredIconGap === "number"
+          ? `${configuredIconGap}px`
+          : cssValue(configuredIconGap) ?? "0px";
+        if (!root.has("--builder-prop-iconGap")) {
+          root.set("--builder-prop-iconGap", iconGapValue);
         }
       }
       const combinedRootMargin = combineBuilderSpacing(
@@ -616,6 +794,11 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(layout, "grid-auto-columns", responsive(style.gridAutoColumns, device) || "auto");
         add(layout, "grid-auto-rows", responsive(style.gridAutoRows, device) || "auto");
         add(layout, "grid-auto-flow", responsive(style.gridAutoFlow, device) || "row");
+        // CONNECT_PUBLIC_FLEX_ALIGNMENT_FILL_V1
+        if (display === "flex" && direction.startsWith("column")) {
+          add(layout, "height", "100%");
+          add(layout, "min-height", "100%");
+        }
 
         if (["section", "inner-section", "container"].includes(node.type)) {
           const contentWidth = widgetProps.contentWidth || "boxed";
@@ -749,6 +932,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
             );
           }
         } else if (display === "flex" && direction.startsWith("column")) {
+          const parentAlignItems = String(responsive(style.alignItems, device) || "stretch");
           // In a vertical Flex parent, default Containers and widgets stretch
           // to the available width. Explicit custom widths remain untouched.
           for (const child of children) {
@@ -769,9 +953,16 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
               (basisText && basisText !== "0%" && basisText.toLowerCase() !== "auto"),
             );
             if (!hasCustomWidth) {
-              childRules.push(
-                `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;align-self:stretch;box-sizing:border-box}`,
-              );
+              if (parentAlignItems === "stretch") {
+                childRules.push(
+                  `${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{width:100%;--builder-style-width:100%;--builder-style-min-width:0;--builder-style-max-width:100%;align-self:stretch;box-sizing:border-box}`,
+                );
+              } else {
+                const explicitAlignSelf = responsive(childStyle.alignSelf, device);
+                const declarations = ["width:auto!important", "--builder-style-width:auto", "box-sizing:border-box"];
+                if (!explicitAlignSelf) declarations.push("align-self:auto");
+                childRules.push(`${childrenSelector} > [data-builder-node-id=${JSON.stringify(child.id)}]{${declarations.join(";")}}`);
+              }
             }
           }
         } else if (display === "grid") {
@@ -933,7 +1124,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
       }
 
       if (node.type === "social-icons") {
-        const selectedAlignment = String(widgetProps.alignment || "inherit");
+        const selectedAlignment = String(widgetProps.horizontalAlignment || widgetProps.alignment || "inherit");
         const selectedLayoutMode = String(widgetProps.layoutMode || "inline");
         const isInherited = selectedAlignment === "inherit";
         const isBlock = selectedLayoutMode === "block";
@@ -945,7 +1136,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
         add(root, "--builder-prop-social-width", isInherited ? "var(--builder-style-width, auto)" : "var(--builder-style-width, 100%)");
       }
       if (node.type === "social-icons") {
-        const selectedAlignment = String(widgetProps.alignment || "inherit");
+        const selectedAlignment = String(widgetProps.horizontalAlignment || widgetProps.alignment || "inherit");
         const selectedWidthMode = responsive(node.advanced?.widthMode, device) || "default";
         const socialWidth = selectedAlignment === "inherit" && selectedWidthMode === "default"
           ? "fit-content"
@@ -961,8 +1152,11 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
       else if (node.advanced?.hideOnDesktop) add(root, "display", layoutTypes.has(node.type) ? "block" : (rawNodeStyle.display as string) || "block");
 
       const selectorRules: string[] = [];
-      if (node.type === "image-box") {
-        const addImageBoxTextStyles = (
+      if (node.type === "image-box" || node.type === "icon-box") {
+        const boxPrefix = node.type === "image-box" ? "image-box" : "icon-box";
+        const titleStyle = node.type === "image-box" ? style.imageBoxTitle : style.iconBoxTitle;
+        const descriptionStyle = node.type === "image-box" ? style.imageBoxDescription : style.iconBoxDescription;
+        const addBoxTextStyles = (
           target: "title" | "description",
           textStyle: BuilderStyle["imageBoxTitle"],
           hover: boolean,
@@ -974,9 +1168,7 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
             if (normalized !== undefined) declarations.set(property, normalized);
           };
           addDeclaration("color", hover ? textStyle.hoverColor : textStyle.color);
-          const typography = hover
-            ? textStyle.hoverTypography
-            : textStyle.typography;
+          const typography = hover ? textStyle.hoverTypography : textStyle.typography;
           if (typography) {
             addDeclaration("font-family", typography.fontFamily);
             addDeclaration("font-size", responsive(typography.fontSize, device));
@@ -992,48 +1184,47 @@ function responsiveCss(nodes: BuilderNode[], documentSelector: string): string {
             addDeclaration("-webkit-text-stroke", typography.textStroke);
           }
           if (!declarations.size) return;
-          const elementSelector =
-            `${selector} [data-builder-image-box-${target}]`;
-          const selectorText = hover
-            ? `${selector}:hover [data-builder-image-box-${target}]`
-            : elementSelector;
+          const elementSelector = `${selector} [data-builder-${boxPrefix}-${target}="true"]`;
+          const selectorText = hover ? `${selector}:hover [data-builder-${boxPrefix}-${target}="true"]` : elementSelector;
           selectorRules.push(
             `${selectorText}{${[...declarations.entries()]
               .map(([property, value]) => `${property}:${value}`)
               .join(";")}}`,
           );
         };
-        addImageBoxTextStyles("title", style.imageBoxTitle, false);
-        addImageBoxTextStyles("description", style.imageBoxDescription, false);
-        addImageBoxTextStyles("title", style.imageBoxTitle, true);
-        addImageBoxTextStyles("description", style.imageBoxDescription, true);
+        addBoxTextStyles("title", titleStyle, false);
+        addBoxTextStyles("description", descriptionStyle, false);
+        addBoxTextStyles("title", titleStyle, true);
+        addBoxTextStyles("description", descriptionStyle, true);
 
-        const addImageBoxImageBorder = (
-          border: NonNullable<BuilderStyle["imageBoxImage"]>["border"],
-          hover: boolean,
-        ) => {
-          if (!border) return;
-          const declarations = new Map<string, string>();
-          const addDeclaration = (property: string, value: unknown) => {
-            const normalized = cssValue(value);
-            if (normalized !== undefined) declarations.set(property, normalized);
+        if (node.type === "image-box") {
+          const addImageBoxImageBorder = (
+            border: NonNullable<BuilderStyle["imageBoxImage"]>["border"],
+            hover: boolean,
+          ) => {
+            if (!border) return;
+            const declarations = new Map<string, string>();
+            const addDeclaration = (property: string, value: unknown) => {
+              const normalized = cssValue(value);
+              if (normalized !== undefined) declarations.set(property, normalized);
+            };
+            for (const [property, value] of Object.entries(builderBorderToCssDeclarations(border, device))) {
+              addDeclaration(property, value);
+            }
+            if (!declarations.size) return;
+            const imageSelector = `${selector} [data-builder-image-box-image="true"]`;
+            const selectorText = hover
+              ? `${selector}:hover [data-builder-image-box-image="true"]`
+              : imageSelector;
+            selectorRules.push(
+              `${selectorText}{${[...declarations.entries()]
+                .map(([property, value]) => `${property}:${value}`)
+                .join(";")}}`,
+            );
           };
-          for (const [property, value] of Object.entries(builderBorderToCssDeclarations(border, device))) {
-            addDeclaration(property, value);
-          }
-          if (!declarations.size) return;
-          const imageSelector = `${selector} [data-builder-image-box-image="true"]`;
-          const selectorText = hover
-            ? `${selector}:hover [data-builder-image-box-image="true"]`
-            : imageSelector;
-          selectorRules.push(
-            `${selectorText}{${[...declarations.entries()]
-              .map(([property, value]) => `${property}:${value}`)
-              .join(";")}}`,
-          );
-        };
-        addImageBoxImageBorder(style.imageBoxImage?.border, false);
-        addImageBoxImageBorder(style.imageBoxImage?.hoverBorder, true);
+          addImageBoxImageBorder(style.imageBoxImage?.border, false);
+          addImageBoxImageBorder(style.imageBoxImage?.hoverBorder, true);
+        }
       }
       if (root.size) {
         selectorRules.push(`${selector}{${[...root.entries()].map(([key, value]) => `${key.startsWith("--") ? key : `--builder-style-${key}`}:${value}`).join(";")}}`);
@@ -1483,7 +1674,9 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
             ...(hasBackgroundMedia ? { position: "relative", zIndex: 1 } : {}),
           }}
         >
-          {children.map((child) => renderNode(child, postContext, postUrlPrefix))}
+          {children.map((child) => (
+            <Fragment key={child.id}>{renderNode(child, postContext, postUrlPrefix)}</Fragment>
+          ))}
         </div>
       </Tag>
     );
@@ -1740,12 +1933,39 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const sizeCss = styleProp("size", cssLength(props.size, "24px"));
     const iconColor = styleProp("iconColor", stringProp("iconColor", stringProp("color", "#0c2f55")));
-    if (!src && !Icon && !symbol) return null;
-    return (
-      <span key={node.id} {...common} style={{ ...style, display: style.display || "inline-flex", alignItems: style.alignItems || "center", justifyContent: style.justifyContent || "center", width: style.width, height: style.height, fontSize: style.fontSize || sizeCss, color: style.color || iconColor }}>
+    const iconView = styleProp("iconView", stringProp("iconView", "default"));
+    const iconShape = styleProp("iconShape", stringProp("iconShape", "circle"));
+    const iconPadding = styleProp("iconPadding", cssLength(props.iconPadding, "10px"));
+    const iconBackground = styleProp("iconBackground", stringProp("iconBackground", "#0c2f55"));
+    const iconFrameColor = styleProp("iconFrameColor", stringProp("iconFrameColor", "#0c2f55"));
+    const iconFrameWidth = styleProp("iconFrameWidth", cssLength(props.iconFrameWidth, "1px"));
+    const hasIconView = iconView === "stacked" || iconView === "framed";
+    const iconContainerSize = `calc(${sizeCss} + ${iconPadding} + ${iconPadding})`;
+    const iconContainerStyle: CSSProperties = {
+      ...style,
+      display: style.display || "inline-flex",
+      alignItems: style.alignItems || "center",
+      justifyContent: style.justifyContent || "center",
+      boxSizing: "border-box",
+      width: style.width || (hasIconView ? iconContainerSize : undefined),
+      height: style.height || (hasIconView ? iconContainerSize : undefined),
+      padding: hasIconView ? 0 : style.padding,
+      borderRadius: hasIconView ? (iconShape === "circle" ? "50%" : "0px") : style.borderRadius,
+      background: iconView === "stacked" ? iconBackground : style.background,
+      border: iconView === "framed" ? `${iconFrameWidth} solid ${iconFrameColor}` : style.border,
+      fontSize: style.fontSize || sizeCss,
+      color: style.color || iconColor,
+    };
+    const iconContent: ReactNode = !src && !Icon && !symbol ? null : (
+      <span key={node.id} {...common} style={iconContainerStyle}>
         {src ? <img src={src} alt={stringProp("alt")} style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} /> : Icon ? <Icon size={24} style={{ width: sizeCss, height: sizeCss, color: "currentColor" }} strokeWidth={Number(props.strokeWidth || 2)} /> : symbol}
       </span>
     );
+    if (!iconContent) return null;
+    const iconLink = String(props.link || props.url || "").trim();
+    const href = iconLink ? link(iconLink) : "";
+    const target = props.linkTarget === "_blank" ? "_blank" : undefined;
+    return href ? <a key={`${node.id}-link`} href={href} target={target} rel={target ? "noopener noreferrer" : undefined} aria-label={stringProp("alt", stringProp("iconName", "Icon link"))} style={{ display: "inline-flex", color: "inherit", textDecoration: "none" }}>{iconContent}</a> : iconContent;
   }
   if (node.type === "icon-box") {
     const position = stringProp("iconPosition", "top");
@@ -1756,7 +1976,20 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const hasIcon = Boolean(iconSrc || Icon || symbol);
     const icon = !hasIcon ? null : iconSrc ? <img src={iconSrc} alt="" style={{ width: responsiveIconSize, height: responsiveIconSize, objectFit: "contain" }} /> : Icon ? <Icon size={40} style={{ width: responsiveIconSize, height: responsiveIconSize, color: "currentColor" }} /> : <span style={{ fontSize: responsiveIconSize, color: "currentColor" }}>{symbol}</span>;
-    const content = <div><h3>{stringProp("title", "Feature Title")}</h3><div dangerouslySetInnerHTML={{ __html: richTextProp("description") }} /></div>;
+    const titleTagValue = stringProp("titleTag", "h3");
+    const TitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].includes(titleTagValue)
+      ? titleTagValue
+      : "h3") as "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "div" | "span" | "p";
+    const title = <TitleTag data-builder-icon-box-title="true">{stringProp("title", "Feature Title")}</TitleTag>;
+    const titleLink = props.linkType === "dynamic" ? (
+      <BuilderDynamicLink destination={props.dynamicLink === "homepage" ? "homepage" : "current-page"}>{title}</BuilderDynamicLink>
+    ) : props.link ? (
+      <a href={link(props.link)} target={props.linkTarget === "_blank" ? "_blank" : undefined} rel={props.linkTarget === "_blank" ? "noopener noreferrer" : undefined} style={{ color: "inherit", textDecoration: "none" }}>{title}</a>
+    ) : title;
+    const content = <div style={{ textAlign: stringProp("contentAlignment", "center") as CSSProperties["textAlign"] }}>
+      {titleLink}
+      <div data-builder-icon-box-description="true" dangerouslySetInnerHTML={{ __html: richTextProp("description") }} />
+    </div>;
     return <div key={node.id} {...common} style={{ ...style, color: `var(--builder-style-color, ${responsiveIconColor})`, display: style.display || "var(--builder-style-display, flex)", flexDirection: (style.flexDirection || `var(--builder-style-flex-direction, ${position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"})`) as CSSProperties["flexDirection"], alignItems: style.alignItems || "var(--builder-style-align-items, center)", justifyContent: style.justifyContent || "var(--builder-style-justify-content, flex-start)", flexWrap: (style.flexWrap || "var(--builder-style-flex-wrap, nowrap)") as CSSProperties["flexWrap"], gap: style.gap || styleProp("gap", cssLength(props.gap, "12px")) }}>{icon}{content}</div>;
   }
   if (node.type === "icon-list") {
@@ -1838,7 +2071,8 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         })}
       </ul>
     );
-  }  if (node.type === "image-box") {
+  }
+  if (node.type === "image-box") {
     const src = imageUrl(props.image || props.src);
     const position = stringProp("imagePosition", "top");
     const img = src ? (
@@ -1855,16 +2089,25 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         }}
       />
     ) : null;
+    const titleTagValue = stringProp("titleTag", "h3");
+    const TitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].includes(titleTagValue)
+      ? titleTagValue
+      : "h3") as "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "div" | "span" | "p";
+    const title = <TitleTag data-builder-image-box-title="true">{stringProp("title")}</TitleTag>;
+    const dynamicLink = props.linkType === "dynamic";
     const target = props.linkTarget === "_blank" ? "_blank" : undefined;
+    const linkElement = (children: ReactNode) => dynamicLink ? (
+      <BuilderDynamicLink destination={props.dynamicLink === "homepage" ? "homepage" : "current-page"}>{children}</BuilderDynamicLink>
+    ) : props.link ? (
+      <a href={link(props.link)} target={target} rel={target ? "noopener noreferrer" : undefined} style={{ color: "inherit", textDecoration: "none" }}>{children}</a>
+    ) : children;
     return <div key={node.id} {...common} style={{ ...style, display: style.display || "flex", flexDirection: style.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"), alignItems: style.alignItems || "center", justifyContent: style.justifyContent || "flex-start", flexWrap: style.flexWrap || "nowrap", gap: style.gap || "12px" }}>
       <div style={{
         width: position === "top" || position === "bottom" ? "100%" : undefined,
         textAlign: "var(--builder-prop-image-box-image-alignment, center)" as CSSProperties["textAlign"],
-        alignSelf: position === "top" || position === "bottom"
-          ? "stretch"
-          : "var(--builder-prop-image-box-image-align-self, center)",
+        alignSelf: position === "top" || position === "bottom" ? "stretch" : "var(--builder-prop-image-box-image-align-self, center)",
       }}>
-        {img ? (props.link ? <a href={link(props.link)} target={target} rel={target ? "noopener noreferrer" : undefined}>{img}</a> : img) : null}
+        {img ? linkElement(img) : null}
       </div>
       <div style={{
         width: position === "top" || position === "bottom" ? "100%" : undefined,
@@ -1872,7 +2115,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         minWidth: 0,
         textAlign: "var(--builder-prop-image-box-content-alignment, center)" as CSSProperties["textAlign"],
       }}>
-        <h3 data-builder-image-box-title="true">{stringProp("title")}</h3>
+        {linkElement(title)}
         <div data-builder-image-box-description="true" dangerouslySetInnerHTML={{ __html: richTextProp("description") }} />
         {props.caption ? <small>{stringProp("caption")}</small> : null}
       </div>
@@ -1923,6 +2166,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
   if (node.type === "video") {
     return (
       <BuilderVideoPlayer
+        key={node.id}
         id={node.advanced?.cssId || undefined}
         className={className}
         nodeId={node.id}
@@ -1961,6 +2205,11 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
         overlayColor={stringProp("overlayColor", "#000000")}
         playIconColor={stringProp("playIconColor", "#ffffff")}
         playIconSize={props.playIconSize as number | string | undefined}
+        buttonStyle={String(props.buttonStyle || "icon")}
+        playIconName={String(props.playIconName || "Play")}
+        playButtonText={String(props.playButtonText || "Play Video")}
+        activeGlow={props.activeGlow !== false}
+        glowAnimationType={String(props.glowAnimationType || "ripple")}
         style={style}
       />
     );
@@ -2119,7 +2368,7 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
           const Icon = iconName ? themeIcons[iconName] : null;
           const iconSrc = imageUrl(entry.iconImage);
           return (
-            <details key={String(entry.id || index)} open={Boolean(props.firstOpen) && index === 0} style={{ border: `1px solid ${dividerColor}`, borderRadius: itemRadius, overflow: "hidden", background: styleProp("titleBackground", stringProp("titleBackground", "#f8fafc")) }}>
+            <details key={String(entry.id || index)} name={`connect-builder-public-accordion-${node.id}`} open={Boolean(props.firstOpen) && index === 0} style={{ border: `1px solid ${dividerColor}`, borderRadius: itemRadius, overflow: "hidden", background: styleProp("titleBackground", stringProp("titleBackground", "#f8fafc")) }}>
               <summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: headerPadding, cursor: "pointer", listStyle: "none", fontWeight: 600, color: styleProp("titleColor", stringProp("titleColor", "#0c2f55")) }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   {iconSrc ? <img src={iconSrc} alt="" style={{ width: itemIconSize, height: itemIconSize, objectFit: "contain" }} /> : Icon ? <Icon size={16} style={{ width: itemIconSize, height: itemIconSize, color: itemIconColor, flex: "0 0 auto" }} /> : null}
@@ -2344,20 +2593,58 @@ function renderNode(node: BuilderNode, postContext?: PublicBuilderPostContext, p
     const layoutMode = stringProp("layoutMode", "inline");
     const iconGap = styleProp("iconGap", stringProp("iconGap", styleProp("gap", stringProp("gap", "12px"))));
     const radius = styleProp("shapeRadius", shape === "square" ? "4px" : shape === "rounded" ? "10px" : "999px");
-    return <div key={node.id} {...common} style={{ ...style, display: "flex", flexDirection: styleProp("social-layout-direction", layoutMode === "block" ? "column" : "row") as CSSProperties["flexDirection"], alignItems: styleProp("social-align-items", layoutMode === "block" ? "flex-start" : "center") as CSSProperties["alignItems"], justifyContent: styleProp("social-justify", "flex-start") as CSSProperties["justifyContent"],
-      width: styleProp("social-width", "var(--builder-style-width, auto)") as CSSProperties["width"], flexWrap: styleProp("social-layout-wrap", layoutMode === "block" ? "nowrap" : "wrap") as CSSProperties["flexWrap"],
-      gap: iconGap, rowGap: iconGap, columnGap: iconGap, }}>{icons.map((icon, index) => {
-      if (!icon || typeof icon !== "object") return null;
-      const entry = icon as Record<string, unknown>;
-      const name = String(entry.iconName || entry.name || "");
-      const SocialIcon = themeIcons[name];
-      const iconImage = imageUrl(entry.iconImage);
-      const label = String(entry.label || entry.name || "Social");
-      if (!SocialIcon && !iconImage) return null;
-      const href = safeUrl(entry.url) || "#";
-      const responsiveIconColor = styleProp("iconColor", stringProp("iconColor", "#ffffff"));
-      return <a key={String(entry.id || index)} href={href} aria-label={label} title={label} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: buttonSizeCss, height: buttonSizeCss, flex: "0 0 auto", borderRadius: styleProp("shapeRadius", radius), color: responsiveIconColor, background: styleProp("iconBackground", stringProp("iconBackground", "#0c2f55")), textDecoration: "none" }}>{iconImage ? <img src={iconImage} alt="" style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} /> : SocialIcon ? <SocialIcon size={22} style={{ width: sizeCss, height: sizeCss, color: responsiveIconColor }} /> : null}</a>;
-    })}</div>;
+    const getBrandColor = (value: string) => {
+      const key = value.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (key.includes("facebook")) return "#1877f2";
+      if (key.includes("instagram")) return "#e4405f";
+      if (key.includes("youtube")) return "#ff0000";
+      if (key.includes("linkedin")) return "#0a66c2";
+      if (key === "google" || key.includes("googleplus")) return "#4285f4";
+      if (key.includes("whatsapp")) return "#25d366";
+      if (key.includes("pinterest")) return "#bd081c";
+      if (key.includes("telegram")) return "#0088cc";
+      if (key.includes("tiktok")) return "#000000";
+      if (key.includes("snapchat")) return "#f5c400";
+      if (key.includes("reddit")) return "#ff4500";
+      if (key.includes("discord")) return "#5865f2";
+      if (key.includes("github")) return "#181717";
+      if (key.includes("gitlab")) return "#fc6d26";
+      if (key.includes("soundcloud")) return "#ff5500";
+      if (key.includes("tumblr")) return "#36465d";
+      if (key.includes("mastodon")) return "#6364ff";
+      if (key.includes("bluesky")) return "#0285ff";
+      if (key.includes("wechat")) return "#07c160";
+      if (key.includes("weibo")) return "#e6162d";
+      if (key === "line") return "#06c755";
+      if (key.includes("slack")) return "#4a154b";
+      if (key.includes("medium")) return "#000000";
+      if (key.includes("dribbble")) return "#ea4c89";
+      if (key.includes("behance")) return "#1769ff";
+      if (key.includes("twitch")) return "#9146ff";
+      if (key.includes("spotify")) return "#1db954";
+      if (key.includes("vimeo")) return "#1ab7ea";
+      if (key.includes("twitter") || key === "x") return "#1da1f2";
+      if (key.includes("threads")) return "#000000";
+      return "#0c2f55";
+    };
+    return <div key={node.id} {...common} style={{ ...style, display: "flex", flexDirection: styleProp("social-layout-direction", layoutMode === "block" ? "column" : "row") as CSSProperties["flexDirection"], alignItems: styleProp("social-align-items", layoutMode === "block" ? "flex-start" : "center") as CSSProperties["alignItems"], justifyContent: styleProp("social-justify", "flex-start") as CSSProperties["justifyContent"], width: styleProp("social-width", "var(--builder-style-width, auto)") as CSSProperties["width"], flexWrap: styleProp("social-layout-wrap", layoutMode === "block" ? "nowrap" : "wrap") as CSSProperties["flexWrap"], gap: iconGap, rowGap: iconGap, columnGap: iconGap }}>
+      {icons.map((icon, index) => {
+        if (!icon || typeof icon !== "object") return null;
+        const entry = icon as Record<string, unknown>;
+        const name = String(entry.iconName || entry.name || "");
+        const iconImage = imageUrl(entry.iconImage);
+        const label = String(entry.label || entry.name || name || "Social");
+        if (!themeIcons[name] && !iconImage) return null;
+        const href = safeUrl(entry.url) || "#";
+        const useBrandColors = props.useBrandColors !== false && (!props.iconColor || String(props.iconColor).toLowerCase() === "#ffffff" || props.useBrandColors === true);
+        const normalIconColor = useBrandColors ? getBrandColor(name || label) : String(styleProp("iconColor", stringProp("iconColor", "#0c2f55")));
+        const hoverIconColor = String(styleProp("hoverIconColor", stringProp("hoverIconColor", normalIconColor)));
+        const normalBackground = String(styleProp("iconBackground", stringProp("iconBackground", "transparent")));
+        const hoverBackground = String(styleProp("hoverBackgroundColor", stringProp("hoverBackgroundColor", "transparent")));
+        const target = String(entry.target || props.target || "_blank") === "_self" ? "_self" : "_blank";
+        return <PublicSocialIconLink key={String(entry.id || index)} href={href} label={label} target={target} iconName={name} iconImage={iconImage} size={String(sizeCss)} buttonSize={String(buttonSizeCss)} radius={String(radius)} iconColor={normalIconColor} hoverIconColor={hoverIconColor} backgroundColor={normalBackground} hoverBackgroundColor={hoverBackground} />;
+      })}
+    </div>;
   }
   if (node.type === "google-maps") {
     const address = encodeURIComponent(stringProp("address"));
@@ -2535,7 +2822,9 @@ export default function PublicBuilderDocument({
         {responsiveStyles ? (
           <style>{responsiveStyles}</style>
         ) : null}
-        {layout.root.map((node) => renderNode(node, postContext, postUrlPrefix))}
+        {layout.root.map((node) => (
+          <Fragment key={node.id}>{renderNode(node, postContext, postUrlPrefix)}</Fragment>
+        ))}
       </div>
     </>
   );

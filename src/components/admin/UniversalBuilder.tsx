@@ -3,6 +3,7 @@
 /* eslint-disable @next/next/no-img-element -- Builder previews render arbitrary CMS media URLs with user-defined dimensions. */
 
 import {
+  Children,
   createElement,
   createContext,
   useCallback,
@@ -11,6 +12,7 @@ import {
   useRef,
   useState,
   useContext,
+  isValidElement,
   type ChangeEvent,
   type CSSProperties,
   type ReactNode,
@@ -50,6 +52,7 @@ import {
   Layers,
   Settings2,
   Plus,
+  Minus,
   Trash2,
   Copy,
   Loader2,
@@ -116,6 +119,7 @@ import {
 import styles from "./UniversalBuilder.module.css";
 import BuilderStructurePicker, { type BuilderStructureSelection } from "./BuilderStructurePicker";
 import BuilderFormControls from "./BuilderFormControls";
+import BuilderColorPicker from "./BuilderColorPicker";
 
 import type { FormField } from "@/lib/forms";
 
@@ -440,6 +444,29 @@ const KIND_LABELS: Record<BuilderKind, string> = {
 
 const LAYOUT_TYPES = new Set(["section", "inner-section", "container", "row", "column", "grid", "sidebar"]);
 
+// Generic Typography controls are reserved for widgets that actually render text.
+// Pure media/image widgets retain only their relevant media and layout controls.
+const TEXT_TYPOGRAPHY_WIDGET_TYPES = new Set([
+  "heading", "text", "button", "icon-box", "icon-list", "image-box",
+  "counter", "progress", "site-title", "breadcrumbs", "search-form", "menu",
+  "posts", "loop-grid", "post-tabs", "loop-carousel", "post-title",
+  "post-content", "post-excerpt", "post-info", "author-box", "post-navigation",
+  "archive-title", "archive-description", "pagination", "accordion", "toggle",
+  "tabs", "testimonial", "call-to-action", "flip-box", "countdown",
+  "animated-headline", "share-buttons", "price-table", "price-list", "form",
+  "lead-generation-form", "login-form", "shortcode", "alert", "read-more",
+]);
+
+const isBuilderTextBoxType = (type: string) => type === "image-box" || type === "icon-box";
+const getBuilderTextBoxStyleKey = (
+  type: string,
+  target: "title" | "description",
+): "imageBoxTitle" | "imageBoxDescription" | "iconBoxTitle" | "iconBoxDescription" => {
+  if (type === "icon-box") return target === "title" ? "iconBoxTitle" : "iconBoxDescription";
+  return target === "title" ? "imageBoxTitle" : "imageBoxDescription";
+};
+
+
 const GOOGLE_FONT_FAMILIES = [
   "Inter",
   "Roboto",
@@ -706,6 +733,21 @@ function insertBeforeNode(
 
   next.splice(index, 0, newNode);
 
+  return replaceSiblingList(nodes, parentId, next);
+}
+
+function insertAfterNode(
+  nodes: BuilderNode[],
+  parentId: string | null,
+  afterId: string,
+  newNode: BuilderNode,
+): BuilderNode[] {
+  const siblings =
+    parentId === null ? nodes : findNode(nodes, parentId)?.children || [];
+  const index = siblings.findIndex((item) => item.id === afterId);
+  if (index === -1) return insertTree(nodes, parentId, newNode);
+  const next = [...siblings];
+  next.splice(index + 1, 0, newNode);
   return replaceSiblingList(nodes, parentId, next);
 }
 
@@ -1316,6 +1358,12 @@ function getContainerChildrenStyle(
     gridAutoRows: style.gridAutoRows,
     gridAutoFlow: style.gridAutoFlow,
   };
+  // CONNECT_BUILDER_FLEX_ALIGNMENT_FILL_V1: only vertical Flex uses free height for main-axis distribution.
+  if (childrenStyle.display === "flex" && String(childrenStyle.flexDirection || "column").startsWith("column")) {
+    childrenStyle.height = "100%";
+    childrenStyle.minHeight = "100%";
+    childrenStyle.flex = "1 1 auto";
+  }
 
   const responsiveProps = resolveBuilderProps(node.props, device);
   if (childrenStyle.display === "grid" && !childrenStyle.gridTemplateColumns) {
@@ -1340,6 +1388,12 @@ function getContainerPreviewStyle(
   device: BuilderDevice,
 ): CSSProperties {
   const style = getNodeInlineStyle(node, device);
+  const previewLayoutDisplay = String(style.display || (node.type === "grid" ? "grid" : "flex"));
+  const previewFlexDirection = String(style.flexDirection || (node.type === "row" ? "row" : "column"));
+  // CONNECT_BUILDER_FLEX_ALIGNMENT_FILL_V1
+  if (LAYOUT_TYPES.has(node.type) && previewLayoutDisplay === "flex" && previewFlexDirection.startsWith("column")) {
+    style.height = style.height || "100%";
+  }
   if (style.display !== "none") style.display = "block";
   style.minWidth = constrainCanvasMinWidth(style.minWidth);
   style.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
@@ -1668,6 +1722,32 @@ function getCanvasFlexItemStyle(
     boxSizing: "border-box",
   };
 
+  if (node.type === "social-icons") {
+    const socialProps = resolveBuilderProps(node.props, device);
+    const socialHorizontal = String(socialProps.horizontalAlignment || socialProps.alignment || "inherit");
+    const socialVertical = String(socialProps.verticalAlignment || "inherit");
+    if (socialHorizontal === "left") {
+      result.marginLeft = "0px";
+      result.marginRight = "auto";
+    } else if (socialHorizontal === "center") {
+      result.marginLeft = "auto";
+      result.marginRight = "auto";
+    } else if (socialHorizontal === "right") {
+      result.marginLeft = "auto";
+      result.marginRight = "0px";
+    }
+    if (socialVertical === "top") {
+      result.marginTop = "0px";
+      result.marginBottom = "auto";
+    } else if (socialVertical === "center") {
+      result.marginTop = "auto";
+      result.marginBottom = "auto";
+    } else if (socialVertical === "bottom") {
+      result.marginTop = "auto";
+      result.marginBottom = "0px";
+    }
+  }
+
   if (parentNode && isLayoutNode) {
     result.position = style.position || "relative";
     result.top = style.top;
@@ -1692,6 +1772,7 @@ function getCanvasFlexItemStyle(
   const parentDirection = String(
     parentStyle.flexDirection || (parentNode.type === "row" ? "row" : "column"),
   );
+  const parentAlignItems = String(parentStyle.alignItems || "stretch");
   const isLayoutChild = LAYOUT_TYPES.has(node.type);
 
   // CONNECT_BUILDER_PERCENT_FLEX_BASIS_V1
@@ -1740,22 +1821,35 @@ function getCanvasFlexItemStyle(
     return result;
   }
 
-  // Flex Column and Grid stretch default child Containers/widgets to the parent.
-  if (
-    (parentDisplay === "flex" && parentDirection.startsWith("column")) ||
-    parentDisplay === "grid"
-  ) {
+  // CONNECT_BUILDER_FLEX_ALIGNMENT_FILL_V1
+  // In a vertical Flex parent, stretch is the only alignment that should force default children to 100% width.
+  if (parentDisplay === "flex" && parentDirection.startsWith("column")) {
     if (!hasExplicitSize) {
-      result.width = "100%";
-      result.minWidth = "0";
-      result.maxWidth = "100%";
-      result.alignSelf = "stretch";
-      if (parentDisplay === "flex") {
-        result.flexGrow = 0;
-        result.flexShrink = 1;
-        result.flexBasis = "auto";
+      if (parentAlignItems === "stretch") {
+        result.width = "100%";
+        result.minWidth = "0";
+        result.maxWidth = "100%";
+        result.alignSelf = "stretch";
+      } else {
+        // Let the parent Align Items setting position an intrinsically sized default child.
+        result.width = undefined;
+        result.minWidth = "0";
+        result.maxWidth = constrainCanvasMaxWidth(style.maxWidth);
+        result.alignSelf = style.alignSelf;
       }
+      result.flexGrow = style.flexGrow ?? 0;
+      result.flexShrink = style.flexShrink ?? 1;
+      result.flexBasis = style.flexBasis || "auto";
     }
+    return result;
+  }
+
+  // Grid retains its original stretch-by-default behavior.
+  if (parentDisplay === "grid" && !hasExplicitSize) {
+    result.width = "100%";
+    result.minWidth = "0";
+    result.maxWidth = "100%";
+    result.alignSelf = "stretch";
   }
 
   return result;
@@ -1789,18 +1883,27 @@ function constrainCanvasMinWidth(value: CSSProperties["minWidth"]): CSSPropertie
 ------------------------------------------------------- */
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
+  const isCheckboxField = Children.toArray(children).some(
+    (child) =>
+      isValidElement(child) &&
+      child.type === "input" &&
+      (child.props as { type?: string }).type === "checkbox",
+  );
+
   return (
     <label
       className={styles.fieldLabel}
       style={{
         display: "flex",
-        flexDirection: "column",
-        alignItems: "stretch",
+        flexDirection: isCheckboxField ? "row" : "column",
+        alignItems: isCheckboxField ? "center" : "stretch",
         gap: 6,
         marginBottom: 13,
         width: "100%",
         minWidth: 0,
         boxSizing: "border-box",
+        flexWrap: isCheckboxField ? "nowrap" : undefined,
+        alignContent: isCheckboxField ? "center" : undefined,
       }}
     >
       <span
@@ -1808,6 +1911,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
           color: "#334155",
           fontSize: 12,
           fontWeight: 600,
+          ...(isCheckboxField ? { minWidth: 0, flex: "0 1 auto" } : {}),
         }}
       >
         {label}
@@ -1849,84 +1953,6 @@ function TextControl({
   );
 }
 
-function colorToParts(value: string): { hex: string; red: number; green: number; blue: number; alpha: number } {
-  const raw = value.trim().toLowerCase();
-  if (raw === "transparent") return { hex: "#000000", red: 0, green: 0, blue: 0, alpha: 0 };
-
-  const hexMatch = raw.match(/^#([0-9a-f]{3,8})$/i);
-  if (hexMatch) {
-    let hex = hexMatch[1];
-    if (hex.length === 3 || hex.length === 4) hex = hex.split("").map((part) => part + part).join("");
-    const red = parseInt(hex.slice(0, 2), 16);
-    const green = parseInt(hex.slice(2, 4), 16);
-    const blue = parseInt(hex.slice(4, 6), 16);
-    const alpha = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
-    return { hex: `#${hex.slice(0, 6)}`, red, green, blue, alpha };
-  }
-
-  const rgbMatch = raw.match(/^rgba?\(\s*([\d.]+)[, ]+\s*([\d.]+)[, ]+\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i);
-  if (rgbMatch) {
-    const red = Math.max(0, Math.min(255, Number(rgbMatch[1])));
-    const green = Math.max(0, Math.min(255, Number(rgbMatch[2])));
-    const blue = Math.max(0, Math.min(255, Number(rgbMatch[3])));
-    const alphaRaw = rgbMatch[4] || "1";
-    const alpha = alphaRaw.endsWith("%") ? Number(alphaRaw.slice(0, -1)) / 100 : Number(alphaRaw);
-    const hex = `#${[red, green, blue].map((part) => Math.round(part).toString(16).padStart(2, "0")).join("")}`;
-    return { hex, red, green, blue, alpha: Math.max(0, Math.min(1, alpha)) };
-  }
-
-  return { hex: "#000000", red: 0, green: 0, blue: 0, alpha: 1 };
-}
-
-type ColorFormat = "HEX" | "RGB" | "HSL";
-
-function rgbToHsl(red: number, green: number, blue: number) {
-  const r = red / 255;
-  const g = green / 255;
-  const b = blue / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  let h = 0;
-  const l = (max + min) / 2;
-  let saturation = 0;
-  if (delta !== 0) {
-    saturation = delta / (1 - Math.abs(2 * l - 1));
-    switch (max) {
-      case r: h = ((g - b) / delta) % 6; break;
-      case g: h = (b - r) / delta + 2; break;
-      default: h = (r - g) / delta + 4; break;
-    }
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  return { h: Math.round(h), s: Math.round(saturation * 100), l: Math.round(l * 100) };
-}
-
-function hslToRgb(h: number, s: number, l: number) {
-  const hue = ((h % 360) + 360) % 360;
-  const saturation = Math.max(0, Math.min(100, s)) / 100;
-  const lightness = Math.max(0, Math.min(100, l)) / 100;
-  const c = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const m = lightness - c / 2;
-  let parts: [number, number, number];
-  if (hue < 60) parts = [c, x, 0];
-  else if (hue < 120) parts = [x, c, 0];
-  else if (hue < 180) parts = [0, c, x];
-  else if (hue < 240) parts = [0, x, c];
-  else if (hue < 300) parts = [x, 0, c];
-  else parts = [c, 0, x];
-  return parts.map((part) => Math.round((part + m) * 255)) as [number, number, number];
-}
-
-function colorDraft(color: ReturnType<typeof colorToParts>, format: ColorFormat): string {
-  if (format === "HEX") return color.hex.toUpperCase();
-  if (format === "RGB") return `${color.red}, ${color.green}, ${color.blue}`;
-  const hsl = rgbToHsl(color.red, color.green, color.blue);
-  return `${hsl.h}, ${hsl.s}%, ${hsl.l}%`;
-}
-
 function ColorControl({
   label,
   value,
@@ -1944,68 +1970,6 @@ function ColorControl({
     (globalTokenId
       ? globalColors.find((item) => item.id === globalTokenId)?.value
       : undefined) || value || "#000000";
-  const color = colorToParts(resolvedColor);
-  const [format, setFormat] = useState<ColorFormat>("HEX");
-  const draftKey = `${format}:${resolvedColor}`;
-  const [draftState, setDraftState] = useState(() => ({
-    key: draftKey,
-    value: colorDraft(color, "HEX"),
-  }));
-  const draft =
-    draftState.key === draftKey
-      ? draftState.value
-      : colorDraft(color, format);
-  const updateDraft = (value: string) => {
-    setDraftState({ key: draftKey, value });
-  };
-
-  const emitRgb = (red: number, green: number, blue: number) => {
-    const r = Math.max(0, Math.min(255, Math.round(red)));
-    const g = Math.max(0, Math.min(255, Math.round(green)));
-    const b = Math.max(0, Math.min(255, Math.round(blue)));
-    const current = colorToParts(resolvedColor);
-    if (current.alpha >= 0.999) {
-      onChange(`#${[r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("")}`);
-    } else {
-      onChange(`rgba(${r}, ${g}, ${b}, ${Math.round(current.alpha * 100) / 100})`);
-    }
-  };
-
-  const commitDraft = () => {
-    const raw = draft.trim();
-    if (format === "HEX") {
-      if (raw.toLowerCase() === "transparent") {
-        onChange("transparent");
-        return;
-      }
-      if (/^#[0-9a-f]{3,8}$/i.test(raw)) {
-        const parsed = colorToParts(raw);
-        emitRgb(parsed.red, parsed.green, parsed.blue);
-      }
-      return;
-    }
-    if (format === "RGB") {
-      const match = raw.match(/^\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*$/);
-      if (match) emitRgb(Number(match[1]), Number(match[2]), Number(match[3]));
-      return;
-    }
-    const match = raw.match(/^\s*(\d{1,3})\s*[, ]\s*(\d{1,3})%?\s*[, ]\s*(\d{1,3})%?\s*$/);
-    if (match) {
-      const [red, green, blue] = hslToRgb(Number(match[1]), Number(match[2]), Number(match[3]));
-      emitRgb(red, green, blue);
-    }
-  };
-
-  const setAlpha = (alpha: number) => {
-    const nextAlpha = Math.max(0, Math.min(1, alpha));
-    if (nextAlpha >= 0.999) {
-      onChange(color.hex);
-    } else {
-      onChange(`rgba(${color.red}, ${color.green}, ${color.blue}, ${Math.round(nextAlpha * 100) / 100})`);
-    }
-  };
-
-  const opacityGradient = `linear-gradient(to right, rgba(${color.red},${color.green},${color.blue},0), rgba(${color.red},${color.green},${color.blue},1))`;
 
   return (
     <Field label={label}>
@@ -2014,9 +1978,7 @@ function ColorControl({
           aria-label={`${label} global color`}
           value={globalTokenId || ""}
           onChange={(event) => {
-            if (event.target.value) {
-              onChange(`var(--builder-color-${event.target.value})`);
-            }
+            if (event.target.value) onChange(`var(--builder-color-${event.target.value})`);
           }}
           style={{ ...CONTROL_STYLE, marginBottom: 8 }}
         >
@@ -2026,79 +1988,11 @@ function ColorControl({
           ))}
         </select>
       ) : null}
-      <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 6, flexWrap: "nowrap" }}>
-        {(["HEX", "RGB", "HSL"] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            aria-pressed={format === item}
-            onClick={() => setFormat(item)}
-            style={{
-              border: format === item ? "1px solid #3984e8" : "1px solid #dbe3ed",
-              background: format === item ? "#eff6ff" : "#fff",
-              color: format === item ? "#1d4ed8" : "#64748b",
-              borderRadius: 5,
-              minWidth: 38,
-              height: 28,
-              padding: "0 7px",
-              fontSize: 10,
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            {item}
-          </button>
-        ))}
-        <span style={{ marginLeft: "auto", fontSize: 10, color: "#64748b" }}>Opacity</span>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 38px auto", gap: 6, alignItems: "center", minWidth: 0 }}>
-        <input
-          type="text"
-          value={draft}
-          onChange={(event) => updateDraft(event.target.value)}
-          onBlur={commitDraft}
-          onKeyDown={(event) => { if (event.key === "Enter") { commitDraft(); (event.currentTarget as HTMLInputElement).blur(); } }}
-          placeholder={format === "HEX" ? "#RRGGBB" : format === "RGB" ? "R, G, B" : "H, S%, L%"}
-          aria-label={`${label} ${format} color`}
-          style={{ ...CONTROL_STYLE, minWidth: 0 }}
-        />
-        <div style={{ width: 38, height: 34, padding: 2, border: "1px solid #cbd5e1", borderRadius: 6, background: "conic-gradient(#e5e7eb 25%, #fff 0 50%, #e5e7eb 0 75%, #fff 0) 0 0 / 10px 10px", boxSizing: "border-box" }}>
-          <input
-            aria-label={`${label} color picker`}
-            type="color"
-            value={color.hex}
-            onChange={(event) => {
-              const picked = colorToParts(event.target.value);
-              emitRgb(picked.red, picked.green, picked.blue);
-            }}
-            style={{ width: "100%", height: "100%", display: "block", padding: 0, border: 0, background: "transparent", cursor: "pointer" }}
-          />
-        </div>
-        <button
-          type="button"
-          title={color.alpha <= 0 ? "Use opaque color" : "Set transparent"}
-          onClick={() => color.alpha <= 0 ? onChange(color.hex) : onChange(`rgba(${color.red}, ${color.green}, ${color.blue}, 0)`)}
-          style={{ ...BUTTON_STYLE, padding: "7px 8px", whiteSpace: "nowrap" }}
-        >
-          {color.alpha <= 0 ? "Solid" : "Clear"}
-        </button>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 42px", gap: 8, alignItems: "center", marginTop: 8 }}>
-        <input
-          aria-label={`${label} transparency / opacity`}
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          value={Math.round(color.alpha * 100)}
-          onChange={(event) => setAlpha(Number(event.target.value) / 100)}
-          style={{ width: "100%", height: 7, accentColor: "#3984e8", background: opacityGradient, borderRadius: 99, cursor: "pointer" }}
-        />
-        <span style={{ color: "#64748b", fontSize: 11, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round(color.alpha * 100)}%</span>
-      </div>
+      <BuilderColorPicker label={label} value={resolvedColor} onChange={onChange} />
     </Field>
   );
 }
+
 function SelectControl({
   label,
   value,
@@ -3312,30 +3206,40 @@ function PreviewNode({
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const sizeCss = cssLength(props.size, "24px");
     const color = String(inlineStyle.color || props.iconColor || props.color || "#0c2f55");
-
-    if (iconImage) {
-      return (
-        <span {...commonProps} className={styles.previewIcon}>
-          <img src={safeMediaUrl(iconImage)} alt={String(props.alt || "")} style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} />
-        </span>
-      );
-    }
-
-    if (!Icon && !symbol) return null;
-
-    return (
-      <span
-        {...commonProps}
-        className={styles.previewIcon}
-        style={{
-          ...inlineStyle,
-          fontSize: sizeCss,
-          color,
-        }}
-      >
+    const iconView = ["stacked", "framed"].includes(String(props.iconView)) ? String(props.iconView) : "default";
+    const iconShape = String(props.iconShape || "circle");
+    const iconPadding = cssLength(props.iconPadding, "10px");
+    const iconContainerSize = `calc(${sizeCss} + ${iconPadding} + ${iconPadding})`;
+    const iconFrameWidth = cssLength(props.iconFrameWidth, "1px");
+    const iconFrameColor = String(props.iconFrameColor || "#0c2f55");
+    const iconContainerStyle: CSSProperties = {
+      ...inlineStyle,
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      boxSizing: "border-box",
+      width: inlineStyle.width || (iconView === "default" ? undefined : iconContainerSize),
+      height: inlineStyle.height || (iconView === "default" ? undefined : iconContainerSize),
+      padding: iconView === "default" ? inlineStyle.padding : 0,
+      borderRadius: iconView === "default" ? inlineStyle.borderRadius : iconShape === "circle" ? "50%" : "0px",
+      background: iconView === "stacked" ? String(props.iconBackground || "#0c2f55") : inlineStyle.background,
+      border: iconView === "framed" ? `${iconFrameWidth} solid ${iconFrameColor}` : inlineStyle.border,
+      fontSize: inlineStyle.fontSize || sizeCss,
+      color,
+    };
+    const iconContent: ReactNode = iconImage ? (
+      <span {...commonProps} className={styles.previewIcon} style={iconContainerStyle}>
+        <img src={safeMediaUrl(iconImage)} alt={String(props.alt || "")} style={{ width: sizeCss, height: sizeCss, objectFit: "contain" }} />
+      </span>
+    ) : !Icon && !symbol ? null : (
+      <span {...commonProps} className={styles.previewIcon} style={iconContainerStyle}>
         {Icon ? <Icon size={24} style={{ width: sizeCss, height: sizeCss, color }} /> : symbol}
       </span>
     );
+    if (!iconContent) return null;
+    const href = safeMediaUrl(String(props.link || props.url || ""));
+    const target = props.linkTarget === "_blank" ? "_blank" : "_self";
+    return href ? <a href={href} target={target} rel={target === "_blank" ? "noopener noreferrer" : undefined} aria-label={String(props.alt || iconName || "Icon link")} onClick={(event) => event.preventDefault()} style={{ display: "inline-flex", color: "inherit", textDecoration: "none" }}>{iconContent}</a> : iconContent;
   }
 
   if (node.type === "icon-list") {
@@ -3424,33 +3328,67 @@ function PreviewNode({
     const buttonSizeCss = cssLength(props.buttonSize, "40px");
     const shape = String(props.shape || "circle");
     const layoutMode = String(props.layoutMode || "inline");
-    const alignment = String(props.alignment || "inherit");
+    const alignment = String(props.horizontalAlignment || props.alignment || "inherit");
     const iconGap = cssLength(props.iconGap ?? props.gap ?? inlineStyle.gap, "12px");
     const radius = cssLength(props.shapeRadius, shape === "square" ? "4px" : shape === "rounded" ? "10px" : "999px");
     const socialWidthMode = getWidthMode(node.advanced?.widthMode, device);
     const inheritedWidth = alignment === "inherit" && socialWidthMode === "default" ? "fit-content" : inlineStyle.width;
+    const getBrandColor = (value: string) => {
+      const key = value.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (key.includes("facebook")) return "#1877f2";
+      if (key.includes("instagram")) return "#e4405f";
+      if (key.includes("youtube")) return "#ff0000";
+      if (key.includes("linkedin")) return "#0a66c2";
+      if (key === "google" || key.includes("googleplus")) return "#4285f4";
+      if (key.includes("whatsapp")) return "#25d366";
+      if (key.includes("pinterest")) return "#bd081c";
+      if (key.includes("telegram")) return "#0088cc";
+      if (key.includes("tiktok")) return "#000000";
+      if (key.includes("snapchat")) return "#f5c400";
+      if (key.includes("reddit")) return "#ff4500";
+      if (key.includes("discord")) return "#5865f2";
+      if (key.includes("github")) return "#181717";
+      if (key.includes("gitlab")) return "#fc6d26";
+      if (key.includes("soundcloud")) return "#ff5500";
+      if (key.includes("tumblr")) return "#36465d";
+      if (key.includes("mastodon")) return "#6364ff";
+      if (key.includes("bluesky")) return "#0285ff";
+      if (key.includes("wechat")) return "#07c160";
+      if (key.includes("weibo")) return "#e6162d";
+      if (key === "line") return "#06c755";
+      if (key.includes("slack")) return "#4a154b";
+      if (key.includes("medium")) return "#000000";
+      if (key.includes("dribbble")) return "#ea4c89";
+      if (key.includes("behance")) return "#1769ff";
+      if (key.includes("twitch")) return "#9146ff";
+      if (key.includes("spotify")) return "#1db954";
+      if (key.includes("vimeo")) return "#1ab7ea";
+      if (key.includes("twitter") || key === "x") return "#1da1f2";
+      if (key.includes("threads")) return "#000000";
+      return "#0c2f55";
+    };
     return (
-      <div {...commonProps} style={{ ...inlineStyle, display: "flex", flexDirection: layoutMode === "block" ? "column" : "row", alignItems: alignment === "inherit" ? (layoutMode === "block" ? (inlineStyle.alignItems || "flex-start") : (inlineStyle.alignItems || "center")) : layoutMode === "block" ? (alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start") : (inlineStyle.alignItems || "center"), justifyContent: layoutMode === "block" ? "flex-start" : alignment === "inherit" ? (inlineStyle.justifyContent || "flex-start") : alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start",
-        width: alignment === "inherit" ? inheritedWidth : inlineStyle.width || "100%", flexWrap: layoutMode === "block" ? "nowrap" : "wrap",
-          gap: iconGap, rowGap: iconGap, columnGap: iconGap, }}>
+      <div {...commonProps} style={{ ...inlineStyle, display: "flex", flexDirection: layoutMode === "block" ? "column" : "row", alignItems: alignment === "inherit" ? (layoutMode === "block" ? (inlineStyle.alignItems || "flex-start") : (inlineStyle.alignItems || "center")) : layoutMode === "block" ? (alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start") : (inlineStyle.alignItems || "center"), justifyContent: layoutMode === "block" ? "flex-start" : alignment === "inherit" ? (inlineStyle.justifyContent || "flex-start") : alignment === "center" ? "center" : alignment === "right" ? "flex-end" : "flex-start", width: alignment === "inherit" ? inheritedWidth : inlineStyle.width || "100%", flexWrap: layoutMode === "block" ? "nowrap" : "wrap", gap: iconGap, rowGap: iconGap, columnGap: iconGap }}>
         {icons.map((entry, index) => {
           const name = String(entry.iconName || entry.name || "");
           const SocialIcon = name ? themeIcons[name] : null;
           const image = safeMediaUrl(String(entry.iconImage || ""));
           if (!SocialIcon && !image) return null;
+          const label = String(entry.label || entry.name || name || "Social link");
           const href = safeMediaUrl(String(entry.url || "")) || "#";
-          const iconColor = String(props.iconColor || "#ffffff");
+          const useBrandColors = props.useBrandColors !== false && (!props.iconColor || String(props.iconColor).toLowerCase() === "#ffffff" || props.useBrandColors === true);
+          const iconColor = useBrandColors ? getBrandColor(name || label) : String(props.iconColor || "#0c2f55");
+          const hoverIconColor = String(props.hoverIconColor || iconColor);
+          const backgroundColor = String(props.iconBackground || props.backgroundColor || "transparent");
+          const hoverBackgroundColor = String(props.hoverBackgroundColor || "transparent");
+          const target = String(entry.target || props.target || "_blank") === "_self" ? "_self" : "_blank";
           return (
-            <a
-              key={String(entry.id || index)}
-              href={href}
-              aria-label={String(entry.label || entry.name || "Social link")}
-              title={String(entry.label || entry.name || "Social link")}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto", width: buttonSizeCss, height: buttonSizeCss, borderRadius: radius, color: iconColor, background: String(props.iconBackground || props.backgroundColor || "#0c2f55"), textDecoration: "none" }}
-            >
-              {image ? <img src={image} alt="" style={{ width: iconSizeCss, height: iconSizeCss, objectFit: "contain" }} /> : SocialIcon ? <SocialIcon size={22} style={{ width: iconSizeCss, height: iconSizeCss, color: iconColor }} /> : null}
+            <a key={String(entry.id || index)} href={href} aria-label={label} title={label} target={target} rel={target === "_blank" ? "noopener noreferrer" : undefined}
+              onClick={(event) => event.preventDefault()}
+              onMouseEnter={(event) => { event.currentTarget.style.color = hoverIconColor; event.currentTarget.style.backgroundColor = hoverBackgroundColor; const svg = event.currentTarget.querySelector("svg"); if (svg) svg.style.fill = hoverIconColor; }}
+              onMouseLeave={(event) => { event.currentTarget.style.color = iconColor; event.currentTarget.style.backgroundColor = backgroundColor; const svg = event.currentTarget.querySelector("svg"); if (svg) svg.style.fill = ""; }}
+              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto", width: buttonSizeCss, height: buttonSizeCss, borderRadius: radius, color: iconColor, background: backgroundColor, textDecoration: "none", transition: "color .18s ease, background-color .18s ease" }}>
+              {image ? <img src={image} alt="" style={{ width: iconSizeCss, height: iconSizeCss, objectFit: "contain" }} /> : SocialIcon ? <SocialIcon size={22} color={useBrandColors ? "currentColor" : iconColor} style={{ width: iconSizeCss, height: iconSizeCss, color: "currentColor" }} /> : null}
             </a>
           );
         })}
@@ -3502,6 +3440,11 @@ function PreviewNode({
         overlayColor={String(props.overlayColor || "#000000")}
         playIconColor={String(props.playIconColor || "#ffffff")}
         playIconSize={props.playIconSize as number | string | undefined}
+        buttonStyle={String(props.buttonStyle || "icon")}
+        playIconName={String(props.playIconName || "Play")}
+        playButtonText={String(props.playButtonText || "Play Video")}
+        activeGlow={props.activeGlow !== false}
+        glowAnimationType={String(props.glowAnimationType || "ripple")}
         style={inlineStyle}
       />
     );
@@ -3529,14 +3472,28 @@ function PreviewNode({
     const iconSizeCss = cssLength(props.iconSize, "40px");
     const symbol = typeof props.symbol === "string" ? props.symbol : "";
     const hasIcon = Boolean(iconImage || Icon || symbol);
+    const titleStyle = resolvedStyles.iconBoxTitle || {};
+    const descriptionStyle = resolvedStyles.iconBoxDescription || {};
+    const textStyle = (value: typeof titleStyle): CSSProperties => builderInteractionStyleCss({
+      color: hovered ? value.hoverColor || value.color : value.color,
+      typography: hovered ? { ...value.typography, ...value.hoverTypography } : value.typography,
+    }, device);
+    const titleTagValue = String(props.titleTag || "h3");
+    const TitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].includes(titleTagValue)
+      ? titleTagValue
+      : "h3") as "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "div" | "span" | "p";
+    const title = <TitleTag data-builder-icon-box-title="true" style={textStyle(titleStyle)}>{String(props.title || "Title")}</TitleTag>;
+    const linkedTitle = props.linkType !== "dynamic" && props.link
+      ? <a href={String(props.link)} target={props.linkTarget === "_blank" ? "_blank" : undefined} rel={props.linkTarget === "_blank" ? "noopener noreferrer" : undefined} style={{ color: "inherit", textDecoration: "none" }}>{title}</a>
+      : title;
 
     return (
       <div
         {...commonProps}
         style={{
           ...inlineStyle,
-            display: widgetDisplay("flex"),
-          flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : "column"),
+          display: widgetDisplay("flex"),
+          flexDirection: inlineStyle.flexDirection || (position === "left" ? "row" : position === "right" ? "row-reverse" : position === "bottom" ? "column-reverse" : "column"),
           alignItems: inlineStyle.alignItems || "center",
           justifyContent: inlineStyle.justifyContent || "flex-start",
           flexWrap: inlineStyle.flexWrap || "nowrap",
@@ -3552,9 +3509,9 @@ function PreviewNode({
             ) : symbol}
           </div>
         ) : null}
-        <div>
-          <h3>{String(props.title || "Title")}</h3>
-          <div dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }} />
+        <div style={{ textAlign: String(props.contentAlignment || "center") as CSSProperties["textAlign"] }}>
+          {linkedTitle}
+          <div data-builder-icon-box-description="true" style={textStyle(descriptionStyle)} dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }} />
         </div>
       </div>
     );
@@ -3628,7 +3585,7 @@ function PreviewNode({
             alignSelf: position === "top" || position === "bottom" ? "stretch" : imageAlignmentFlex,
           }}
         >
-          {props.link ? (
+          {props.linkType !== "dynamic" && props.link ? (
             <a
               href={String(props.link)}
               target={props.linkTarget === "_blank" ? "_blank" : undefined}
@@ -3646,10 +3603,18 @@ function PreviewNode({
             textAlign: contentAlignment as CSSProperties["textAlign"],
           }}
         >
-          <h3 style={imageBoxTextStyle(imageBoxTitleStyle)}>
-            {String(props.title || "Image Box")}
-          </h3>
+          {(() => {
+            const tagValue = String(props.titleTag || "h3");
+            const TitleTag = (["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].includes(tagValue)
+              ? tagValue
+              : "h3") as "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "div" | "span" | "p";
+            const title = <TitleTag data-builder-image-box-title="true" style={imageBoxTextStyle(imageBoxTitleStyle)}>{String(props.title || "Image Box")}</TitleTag>;
+            return props.linkType !== "dynamic" && props.link
+              ? <a href={String(props.link)} target={props.linkTarget === "_blank" ? "_blank" : undefined} rel={props.linkTarget === "_blank" ? "noopener noreferrer" : undefined} style={{ color: "inherit", textDecoration: "none" }}>{title}</a>
+              : title;
+          })()}
           <div
+            data-builder-image-box-description="true"
             style={imageBoxTextStyle(imageBoxDescriptionStyle)}
             dangerouslySetInnerHTML={{ __html: sanitizeBuilderRichText(String(props.description || "")) }}
           />
@@ -4078,7 +4043,7 @@ function PreviewNode({
           const Icon = item.iconName ? themeIcons[item.iconName] : null;
           const image = safeMediaUrl(String(item.iconImage || ""));
           return (
-            <details
+            <details name={`connect-builder-canvas-accordion-${node.id}`}
               key={item.id || index}
               open={Boolean(props.firstOpen) && index === 0}
               style={{ border: `1px solid ${dividerColor}`, borderRadius: itemRadius, overflow: "hidden", background: String(props.titleBackground || "#f8fafc") }}
@@ -5087,6 +5052,7 @@ function SortableCanvasNode({
     firstStyle: string | null;
     secondStyle: string | null;
     reverse: boolean;
+    moved: boolean;
   } | null>(null);
 
   const beginContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -5133,15 +5099,21 @@ function SortableCanvasNode({
       firstStyle: firstElement.getAttribute("style"),
       secondStyle: secondElement.getAttribute("style"),
       reverse: parentResizeDirection === "row-reverse",
+      moved: false,
     };
   };
 
-  const moveContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const current = containerResizeState.current;
-    if (!current || current.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rawDelta = event.clientX - current.startX;
+  const applyContainerResize = (
+    current: NonNullable<typeof containerResizeState.current>,
+    clientX: number,
+  ) => {
+    const rawDelta = clientX - current.startX;
+
+    // A pointer press/release is a click, not a resize. Require a small,
+    // intentional horizontal drag before touching either container's style.
+    if (!current.moved && Math.abs(rawDelta) < 3) return;
+
+    current.moved = true;
     const delta = current.reverse ? -rawDelta : rawDelta;
     const minimum = Math.min(64, current.totalWidth / 3);
     const firstWidth = Math.max(minimum, Math.min(current.totalWidth - minimum, current.firstWidth + delta));
@@ -5150,6 +5122,14 @@ function SortableCanvasNode({
     current.firstElement.style.flex = `0 0 ${firstWidth}px`;
     current.secondElement.style.width = `${secondWidth}px`;
     current.secondElement.style.flex = `0 0 ${secondWidth}px`;
+  };
+
+  const moveContainerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = containerResizeState.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyContainerResize(current, event.clientX);
   };
 
   const restoreContainerResize = (current: NonNullable<typeof containerResizeState.current>) => {
@@ -5164,7 +5144,25 @@ function SortableCanvasNode({
     if (!current || current.pointerId !== event.pointerId || !parentNode) return;
     event.preventDefault();
     event.stopPropagation();
-    const firstPercent = current.firstElement.getBoundingClientRect().width / current.availableWidth * 100;
+
+    // Pointer-up can be the only event containing the final position. Apply
+    // it here as well, while still ignoring a normal click with no drag.
+    applyContainerResize(current, event.clientX);
+    const finalFirstWidth = current.firstElement.getBoundingClientRect().width;
+    const hasMeaningfulResize = current.moved && Math.abs(finalFirstWidth - current.firstWidth) >= 0.5;
+
+    if (!hasMeaningfulResize) {
+      restoreContainerResize(current);
+      containerResizeState.current = null;
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // The browser may already have released capture.
+      }
+      return;
+    }
+
+    const firstPercent = finalFirstWidth / current.availableWidth * 100;
     const secondPercent = current.secondElement.getBoundingClientRect().width / current.availableWidth * 100;
     restoreContainerResize(current);
     containerResizeState.current = null;
@@ -5204,6 +5202,11 @@ function SortableCanvasNode({
       ? String(previewBackground.videoUrl || "")
       : "";
   const hasBackgroundMedia = backgroundSlides.length > 0 || Boolean(backgroundVideo);
+  const containerChildrenStyle = isLayout ? getContainerChildrenStyle(node, device) : null;
+  const isVerticalFlexLayout = Boolean(
+    containerChildrenStyle?.display === "flex" &&
+    String(containerChildrenStyle.flexDirection || "column").startsWith("column")
+  );
   const containerPreviewStyle = getContainerPreviewStyle(node, device);
   if (layoutHovered) {
     Object.assign(
@@ -5372,7 +5375,15 @@ function SortableCanvasNode({
           <DropArea
             id={node.id}
             className={styles.nestedDropArea}
-            style={hasBackgroundMedia ? { position: "relative", zIndex: 1 } : undefined}
+            style={isVerticalFlexLayout
+              ? {
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  minHeight: "100%",
+                  ...(hasBackgroundMedia ? { position: "relative", zIndex: 1 } : {}),
+                }
+              : hasBackgroundMedia ? { position: "relative", zIndex: 1 } : undefined}
           >
             {children.length > 0 ? (
               <SortableContext
@@ -5381,7 +5392,7 @@ function SortableCanvasNode({
               >
                 <div
                   className={`${styles.canvasElements} ${styles.containerElements}`}
-                  style={getContainerChildrenStyle(node, device)}
+                  style={containerChildrenStyle || undefined}
                 >
                   {children.map((child) => (
                     <SortableCanvasNode
@@ -5707,7 +5718,9 @@ export default function UniversalBuilder({ target }: Props) {
   const [device, setDevice] = useState<BuilderDevice>("desktop");
   const [previewMode, setPreviewMode] = useState(false);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  // CONNECT_BUILDER_CANVAS_SIZE_INCREASE_V1
   const [canvasFitScale, setCanvasFitScale] = useState(1);
+  const [canvasZoomMode, setCanvasZoomMode] = useState<"fit" | "manual">("fit");
   const canvasBaseWidth = device === "tablet" ? 768 : device === "mobile" ? 390 : 1440;
 
 
@@ -5748,7 +5761,7 @@ export default function UniversalBuilder({ target }: Props) {
     let frameId = 0;
 
     const measureCanvas = () => {
-      if (disposed) return;
+      if (disposed || canvasZoomMode === "manual") return;
       const computed = window.getComputedStyle(scrollElement);
       const horizontalPadding =
         (Number.parseFloat(computed.paddingLeft) || 0) +
@@ -5765,6 +5778,7 @@ export default function UniversalBuilder({ target }: Props) {
       // or the next window resize instead of shrinking the canvas to 10%.
       if (!Number.isFinite(availableWidth) || availableWidth < 240) return;
 
+      // Show the design 25% larger than strict fit while keeping it scrollable.
       const nextScale = Math.max(0.25, Math.min(1, availableWidth / canvasBaseWidth));
       setCanvasFitScale((current) =>
         Math.abs(current - nextScale) < 0.005 ? current : nextScale,
@@ -5791,7 +5805,7 @@ export default function UniversalBuilder({ target }: Props) {
       observer?.disconnect();
       window.removeEventListener("resize", scheduleMeasure);
     };
-  }, [canvasBaseWidth, loading, previewMode]);
+  }, [canvasBaseWidth, canvasZoomMode, loading, previewMode]);
   const documentLoadRequestId = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -6339,10 +6353,39 @@ export default function UniversalBuilder({ target }: Props) {
 
   const addWidget = (type: string, parentId: string | null = null) => {
     const node = createWidget(type);
-
     if (!node) return;
 
-    commitRoot(insertTree(layout.root, parentId, node));
+    let targetParentId = parentId;
+    let insertAfterId: string | null = null;
+
+    // When Elements is clicked, target the exact box last selected on Canvas.
+    // Layout nodes receive children; selected widgets receive a sibling after them.
+    if (parentId === null && selectedId) {
+      const selectedNode = findNode(layout.root, selectedId);
+      if (selectedNode) {
+        if (LAYOUT_TYPES.has(selectedNode.type)) {
+          targetParentId = selectedNode.id;
+        } else {
+          const selectedParentId = findParent(layout.root, selectedNode.id);
+          if (selectedParentId !== undefined) {
+            targetParentId = selectedParentId;
+            insertAfterId = selectedNode.id;
+          }
+        }
+      }
+    }
+
+    // A Section is always a root-level structure; never nest it inside another box.
+    if (node.type === "section" && targetParentId !== null) return;
+    if (targetParentId !== null) {
+      const targetParent = findNode(layout.root, targetParentId);
+      if (!targetParent || !LAYOUT_TYPES.has(targetParent.type)) return;
+    }
+
+    const nextRoot = insertAfterId
+      ? insertAfterNode(layout.root, targetParentId, insertAfterId, node)
+      : insertTree(layout.root, targetParentId, node);
+    commitRoot(nextRoot);
 
     setSelectedId(node.id);
     setActivePanel("settings");
@@ -6720,6 +6763,10 @@ export default function UniversalBuilder({ target }: Props) {
         return;
       }
 
+      const destinationParent = parentId ? findNode(layout.root, parentId) : null;
+      if (parentId && (!destinationParent || !LAYOUT_TYPES.has(destinationParent.type))) return;
+      if (node.type === "section" && parentId !== null) return;
+
       const nextRoot = overId
         ? insertBeforeNode(layout.root, parentId, overId, node)
         : insertTree(layout.root, parentId, node);
@@ -6760,10 +6807,15 @@ export default function UniversalBuilder({ target }: Props) {
 
       const movingParentId = findParent(layout.root, activeId) ?? null;
       const targetParentId = findParent(layout.root, targetId) ?? null;
-      if (
+      if (targetNode.type === "section" && movingNode.type !== "section") {
+        // Containers, Grids and widgets dropped on a Section become its children,
+        // including when both nodes currently sit at the root level.
+        parentId = targetNode.id;
+      } else if (
         LAYOUT_TYPES.has(movingNode.type) &&
         movingParentId === targetParentId
       ) {
+        // Same-parent layout drops remain sibling reorders.
         parentId = movingParentId;
         overId = targetId;
       } else if (LAYOUT_TYPES.has(targetNode.type)) {
@@ -6781,6 +6833,9 @@ export default function UniversalBuilder({ target }: Props) {
     if (parentId && descendants.includes(parentId)) {
       return;
     }
+    const destinationParent = parentId ? findNode(layout.root, parentId) : null;
+    if (parentId && (!destinationParent || !LAYOUT_TYPES.has(destinationParent.type))) return;
+    if (movingNode.type === "section" && parentId !== null) return;
 
     const nextRoot = moveNode(layout.root, activeId, overId, parentId);
 
@@ -7352,15 +7407,11 @@ export default function UniversalBuilder({ target }: Props) {
     commitRoot(
       updateTree(layout.root, selectedId, (node) => {
         const resolvedStyles = resolveBuilderStyles(node.styles, device);
-        if (node.type === "image-box") {
-          const styleKey =
-            imageBoxTextTarget === "title"
-              ? "imageBoxTitle"
-              : "imageBoxDescription";
-          const imageBoxTextStyle = resolvedStyles[styleKey] || {};
-          const typographyKey =
-            state === "normal" ? "typography" : "hoverTypography";
-          const typography = imageBoxTextStyle[typographyKey] || {};
+        if (isBuilderTextBoxType(node.type)) {
+          const styleKey = getBuilderTextBoxStyleKey(node.type, imageBoxTextTarget);
+          const textBoxStyle = resolvedStyles[styleKey] || {};
+          const typographyKey = state === "normal" ? "typography" : "hoverTypography";
+          const typography = textBoxStyle[typographyKey] || {};
           const currentTypographyValue = typography[key];
           const responsiveTypographyValue =
             currentTypographyValue &&
@@ -7372,23 +7423,16 @@ export default function UniversalBuilder({ target }: Props) {
               : currentTypographyValue === undefined
                 ? {}
                 : { desktop: currentTypographyValue };
-          const nextValue =
-            _responsive
-              ? { ...responsiveTypographyValue, [device]: value }
-              : value;
-          const nextTypography = {
-            ...typography,
-            [key]: nextValue,
-          } as BuilderTypography;
+          const nextValue = _responsive
+            ? { ...responsiveTypographyValue, [device]: value }
+            : value;
+          const nextTypography = { ...typography, [key]: nextValue } as BuilderTypography;
           return {
             ...node,
             styles: setBuilderStyleForDevice(
               node.styles,
               styleKey,
-              {
-                ...imageBoxTextStyle,
-                [typographyKey]: nextTypography,
-              },
+              { ...textBoxStyle, [typographyKey]: nextTypography },
               device,
             ),
           };
@@ -7440,6 +7484,51 @@ export default function UniversalBuilder({ target }: Props) {
             node.styles,
             "typography",
             nextTypography,
+            device,
+          ),
+        };
+      }),
+    );
+  };
+
+  const replaceTypography = (
+    nextTypography: BuilderTypography,
+    state: "normal" | "hover" = "normal",
+  ) => {
+    if (!selectedId) return;
+    commitRoot(
+      updateTree(layout.root, selectedId, (node) => {
+        const resolvedStyles = resolveBuilderStyles(node.styles, device);
+        if (isBuilderTextBoxType(node.type)) {
+          const styleKey = getBuilderTextBoxStyleKey(node.type, imageBoxTextTarget);
+          const textBoxStyle = resolvedStyles[styleKey] || {};
+          const typographyKey = state === "normal" ? "typography" : "hoverTypography";
+          return {
+            ...node,
+            styles: setBuilderStyleForDevice(
+              node.styles,
+              styleKey,
+              { ...textBoxStyle, [typographyKey]: nextTypography },
+              device,
+            ),
+          };
+        }
+        if (state === "normal") {
+          return {
+            ...node,
+            styles: setBuilderStyleForDevice(node.styles, "typography", nextTypography, device),
+          };
+        }
+        const interactionStates = resolvedStyles.interactionStates || {};
+        return {
+          ...node,
+          styles: setBuilderStyleForDevice(
+            node.styles,
+            "interactionStates",
+            {
+              ...interactionStates,
+              [state]: { ...(interactionStates[state] || {}), typography: nextTypography },
+            },
             device,
           ),
         };
@@ -8487,14 +8576,24 @@ export default function UniversalBuilder({ target }: Props) {
               </div>
               {(Array.isArray(node.props.images) ? node.props.images : []).map((raw, index) => {
                 const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : { url: String(raw || "") };
-                return <div key={`${node.id}-gallery-edit-${index}`} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 7, padding: 8, marginBottom: 7, border: "1px solid #e2e8f0", borderRadius: 6 }}>
-                  <div>
-                    <TextControl label={`Image ${index + 1} URL`} value={String(item.url || item.src || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, url: value }; updateProps("images", items); }} />
-                    <TextControl label="Alt Text" value={String(item.alt || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, alt: value }; updateProps("images", items); }} />
-                    <TextControl label="Caption" value={String(item.caption || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, caption: value }; updateProps("images", items); }} />
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}><button type="button" style={BUTTON_STYLE} onClick={() => void openMediaLibrary("carouselItem", index)}>Choose</button><button type="button" style={{ ...BUTTON_STYLE, color: "#b91c1c" }} onClick={() => updateProps("images", (node.props.images as unknown[]).filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={13} /></button></div>
-                </div>;
+                const galleryItems = Array.isArray(node.props.images) ? node.props.images : [];
+                return (
+                  <details key={`${node.id}-gallery-edit-${index}`} name={`connect-builder-gallery-${node.id}`} open={index === 0} style={{ border: "1px solid #e2e8f0", borderRadius: 8, marginBottom: 8, background: "#fff" }}>
+                    <summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 12px", cursor: "pointer", listStyle: "none", fontWeight: 700, color: "#334155" }}>
+                      <span>Image {index + 1}{item.alt ? ` — ${String(item.alt)}` : ""}</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <button type="button" aria-label="Duplicate gallery image" title="Duplicate item" style={BUTTON_STYLE} onClick={(event) => { event.preventDefault(); event.stopPropagation(); const copy = { ...item, id: `gallery-${Date.now()}-${index}` }; updateProps("images", [...galleryItems.slice(0, index + 1), copy, ...galleryItems.slice(index + 1)]); }}><Copy size={14} /></button>
+                        <button type="button" aria-label="Delete gallery image" title="Delete item" style={{ ...BUTTON_STYLE, color: "#b91c1c" }} onClick={(event) => { event.preventDefault(); event.stopPropagation(); updateProps("images", galleryItems.filter((_, imageIndex) => imageIndex !== index)); }}><Trash2 size={14} /></button>
+                      </span>
+                    </summary>
+                    <div style={{ padding: 10, borderTop: "1px solid #e2e8f0" }}>
+                      <TextControl label={`Image ${index + 1} URL`} value={String(item.url || item.src || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, url: value }; updateProps("images", items); }} />
+                      <TextControl label="Alt Text" value={String(item.alt || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, alt: value }; updateProps("images", items); }} />
+                      <TextControl label="Caption" value={String(item.caption || "")} onChange={(value) => { const items = [...(node.props.images as unknown[])]; items[index] = { ...item, caption: value }; updateProps("images", items); }} />
+                      <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={() => void openMediaLibrary("carouselItem", index)}><ImageIcon size={14} /> Choose from Media Library</button>
+                    </div>
+                  </details>
+                );
               })}
               <TextControl label="Columns" type="number" value={String(node.props.columns || 3)} onChange={(value) => updateProps("columns", Math.max(1, Math.min(8, Number(value) || 1)))} />
               <UnitControl label="Image Gap" value={String(node.props.gap || "10px")} onChange={(value) => updateProps("gap", value)} allowAuto={false} />
@@ -8868,9 +8967,9 @@ export default function UniversalBuilder({ target }: Props) {
 
           {node.type === "video" && (
             <>
-              <ControlGroup title="Video Source" defaultOpen>
+              <ControlGroup title="Video" defaultOpen>
                 <SelectControl
-                  label="Source"
+                  label="Video Type"
                   value={["auto", "youtube", "vimeo", "dailymotion", "videopress", "self-hosted"].includes(String(node.props.source || "auto")) ? String(node.props.source || "auto") : "auto"}
                   options={[
                     { label: "Auto Detect", value: "auto" },
@@ -8883,7 +8982,7 @@ export default function UniversalBuilder({ target }: Props) {
                   onChange={(value) => updateProps("source", value)}
                 />
                 <TextControl
-                  label="Video Link / File URL"
+                  label="Link"
                   value={String(node.props.url || "")}
                   onChange={(value) => updateProps("url", value)}
                   placeholder="YouTube, Vimeo or .mp4 URL"
@@ -8909,8 +9008,24 @@ export default function UniversalBuilder({ target }: Props) {
                     <X size={15} /> Remove Video
                   </button>
                 ) : null}
-                <TextControl label="Start Time (seconds)" type="number" value={String(node.props.startTime ?? "")} onChange={(value) => updateProps("startTime", value === "" ? "" : Math.max(0, Number(value) || 0))} />
-                <TextControl label="End Time (seconds)" type="number" value={String(node.props.endTime ?? "")} onChange={(value) => updateProps("endTime", value === "" ? "" : Math.max(0, Number(value) || 0))} />
+                <TextControl label="Start Time (Sec)" type="number" value={String(node.props.startTime ?? "")} onChange={(value) => updateProps("startTime", value === "" ? "" : Math.max(0, Number(value) || 0))} />
+                <TextControl label="End Time (Sec)" type="number" value={String(node.props.endTime ?? "")} onChange={(value) => updateProps("endTime", value === "" ? "" : Math.max(0, Number(value) || 0))} />
+                <SelectControl label="Video Style" value={node.props.lightbox ? "popup" : "inline"} options={[{ label: "Inline", value: "inline" }, { label: "Popup", value: "popup" }]} onChange={(value) => updateProps("lightbox", value === "popup")} />
+{node.props.lightbox ? (
+                  <>
+                                    <SelectControl label="Button Style" value={String(node.props.buttonStyle || "icon")} options={[{ label: "Icon", value: "icon" }, { label: "Text", value: "text" }]} onChange={(value) => updateProps("buttonStyle", value)} />
+                                    <Field label="Button Icon">
+                                      <button type="button" style={{ ...BUTTON_STYLE, width: "100%", minHeight: 76, justifyContent: "center", background: "#f1f3f5", borderStyle: "dashed" }} onClick={() => setIconPickerTarget({ kind: "nodeProp", key: "playIconName", value: String(node.props.playIconName || "Play") })}>
+                                        {(() => { const PlayPreview = themeIcons[String(node.props.playIconName || "Play")]; return PlayPreview ? <PlayPreview size={30} /> : <span aria-hidden="true">▶</span>; })()}
+                                        <span>{String(themeIconLabels[String(node.props.playIconName || "Play")] || node.props.playIconName || "Choose Icon")}</span>
+                                      </button>
+                                    </Field>
+                                    {node.props.buttonStyle === "text" ? <TextControl label="Button Text" value={String(node.props.playButtonText || "Play Video")} onChange={(value) => updateProps("playButtonText", value)} /> : null}
+                                    <Field label="Active Glow"><input type="checkbox" checked={node.props.activeGlow !== false} onChange={(event) => updateProps("activeGlow", event.target.checked)} /></Field>
+                                    <SelectControl label="Glow Animation Type" value={String(node.props.glowAnimationType || "ripple")} options={[{ label: "Ripple", value: "ripple" }, { label: "Pulse", value: "pulse" }, { label: "None", value: "none" }]} onChange={(value) => updateProps("glowAnimationType", value)} />
+
+                  </>
+                ) : null}
                 <TextControl label="Poster Image URL" value={String(node.props.poster || "")} onChange={(value) => updateProps("poster", value)} />
                 {node.props.poster ? (
                   <button type="button" style={{ ...BUTTON_STYLE, width: "100%", marginBottom: 10, color: "#b42318" }} onClick={() => clearProps("poster", "posterMediaId")}>
@@ -8922,7 +9037,7 @@ export default function UniversalBuilder({ target }: Props) {
                 </p>
               </ControlGroup>
 
-              <ControlGroup title="Playback Settings" defaultOpen>
+              <ControlGroup title="Video Options" defaultOpen>
                 {([
                   ["autoplay", "Autoplay", false],
                   ["playOnMobile", "Play on Mobile", false],
@@ -8937,6 +9052,7 @@ export default function UniversalBuilder({ target }: Props) {
                     <input type="checkbox" checked={node.props[key] === undefined ? defaultValue : Boolean(node.props[key])} onChange={(event) => updateProps(key, event.target.checked)} />
                   </Field>
                 ))}
+                <p style={{ color: "#64748b", fontSize: 11, lineHeight: 1.45, margin: "-2px 0 10px" }}>Unmuted videos may not autoplay in some browsers. Enable Mute for more reliable autoplay.</p>
                 <SelectControl label="Suggested Videos" value={String(node.props.suggestedVideos || "any")} options={[{ label: "Any Videos", value: "any" }, { label: "Current Channel", value: "current-channel" }]} onChange={(value) => updateProps("suggestedVideos", value)} />
                 <Field label="Modest Branding"><input type="checkbox" checked={Boolean(node.props.modestBranding)} onChange={(event) => updateProps("modestBranding", event.target.checked)} /></Field>
                 <Field label="Show Video Title"><input type="checkbox" checked={node.props.showTitle !== false} onChange={(event) => updateProps("showTitle", event.target.checked)} /></Field>
@@ -8951,11 +9067,12 @@ export default function UniversalBuilder({ target }: Props) {
                 <SelectControl label="Preload" value={String(node.props.preload || "metadata")} options={[{ label: "Metadata", value: "metadata" }, { label: "Auto", value: "auto" }, { label: "None", value: "none" }]} onChange={(value) => updateProps("preload", value)} />
               </ControlGroup>
 
-              <ControlGroup title="Image Overlay" defaultOpen>
-                <Field label="Enable Image Overlay"><input type="checkbox" checked={Boolean(node.props.imageOverlay)} onChange={(event) => updateProps("imageOverlay", event.target.checked)} /></Field>
-                <Field label="Show Play Icon"><input type="checkbox" checked={node.props.playIcon !== false} onChange={(event) => updateProps("playIcon", event.target.checked)} /></Field>
-                <Field label="Open in Lightbox"><input type="checkbox" checked={Boolean(node.props.lightbox)} onChange={(event) => updateProps("lightbox", event.target.checked)} /></Field>
-              </ControlGroup>
+{node.props.lightbox ? (
+                              <ControlGroup title="Play Button" defaultOpen>
+                                <Field label="Enable Image Overlay"><input type="checkbox" checked={Boolean(node.props.imageOverlay)} onChange={(event) => updateProps("imageOverlay", event.target.checked)} /></Field>
+                                <Field label="Show Play Icon"><input type="checkbox" checked={node.props.playIcon !== false} onChange={(event) => updateProps("playIcon", event.target.checked)} /></Field>
+                              </ControlGroup>
+              ) : null}
             </>
           )}
 
@@ -9079,9 +9196,52 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(node.props.title || "")}
                 onChange={(value) => updateProps("title", value)}
               />
+              <SelectControl
+                label="Title HTML Tag"
+                value={String(node.props.titleTag || "h3")}
+                options={["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].map((value) => ({ label: value.toUpperCase(), value }))}
+                onChange={(value) => updateProps("titleTag", value)}
+              />
               <Field label="Short Description (Rich Text)">
                 <BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} />
               </Field>
+              <SelectControl
+                label="Link Type"
+                value={String(node.props.linkType || "normal")}
+                options={[{ label: "Custom Link", value: "normal" }, { label: "Dynamic Link", value: "dynamic" }]}
+                onChange={(value) => updateProps("linkType", value)}
+              />
+              {node.props.linkType === "dynamic" ? (
+                <SelectControl
+                  label="Dynamic Link"
+                  value={String(node.props.dynamicLink || "current-page")}
+                  options={[{ label: "Current Page", value: "current-page" }, { label: "Homepage", value: "homepage" }]}
+                  onChange={(value) => updateProps("dynamicLink", value)}
+                />
+              ) : (
+                <TextControl
+                  label="Link URL"
+                  value={String(node.props.link || "")}
+                  onChange={(value) => updateProps("link", value)}
+                  placeholder="https://example.com or /page/"
+                  list="builder-link-targets"
+                  onFocus={() => void loadLinkSuggestions()}
+                />
+              )}
+              {node.props.linkType !== "dynamic" ? (
+                <SelectControl label="Link Target" value={String(node.props.linkTarget || "_self")} options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]} onChange={(value) => updateProps("linkTarget", value)} />
+              ) : null}
+              <SegmentedControl
+                label="Content Alignment"
+                value={String(deviceProps.contentAlignment || "center")}
+                options={[
+                  { label: "", value: "left", title: "Left", icon: "AlignLeft" },
+                  { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                  { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                  { label: "", value: "justify", title: "Justify", icon: "AlignJustify" },
+                ]}
+                onChange={(value) => updateResponsiveProp("contentAlignment", value)}
+              />
               <SegmentedControl
                 label="Icon Position"
                 value={String(deviceProps.iconPosition || "top")}
@@ -9173,9 +9333,42 @@ export default function UniversalBuilder({ target }: Props) {
                 value={String(node.props.title || "")}
                 onChange={(value) => updateProps("title", value)}
               />
+              <SelectControl
+                label="Title HTML Tag"
+                value={String(node.props.titleTag || "h3")}
+                options={["h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "p"].map((value) => ({ label: value.toUpperCase(), value }))}
+                onChange={(value) => updateProps("titleTag", value)}
+              />
               <Field label="Short Description (Rich Text)">
                 <BuilderRichTextEditor value={String(node.props.description || "")} onChange={(value) => updateProps("description", value)} height={220} minHeight={180} />
               </Field>
+              <TextControl label="Caption" value={String(node.props.caption || "")} onChange={(value) => updateProps("caption", value)} />
+              <SelectControl
+                label="Link Type"
+                value={String(node.props.linkType || "normal")}
+                options={[{ label: "Custom Link", value: "normal" }, { label: "Dynamic Link", value: "dynamic" }]}
+                onChange={(value) => updateProps("linkType", value)}
+              />
+              {node.props.linkType === "dynamic" ? (
+                <SelectControl
+                  label="Dynamic Link"
+                  value={String(node.props.dynamicLink || "current-page")}
+                  options={[{ label: "Current Page", value: "current-page" }, { label: "Homepage", value: "homepage" }]}
+                  onChange={(value) => updateProps("dynamicLink", value)}
+                />
+              ) : (
+                <TextControl
+                  label="Link URL"
+                  value={String(node.props.link || "")}
+                  onChange={(value) => updateProps("link", value)}
+                  placeholder="https://example.com or /page/"
+                  list="builder-link-targets"
+                  onFocus={() => void loadLinkSuggestions()}
+                />
+              )}
+              {node.props.linkType !== "dynamic" ? (
+                <SelectControl label="Link Target" value={String(node.props.linkTarget || "_self")} options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]} onChange={(value) => updateProps("linkTarget", value)} />
+              ) : null}
               <SelectControl
                 label="Image Position"
                 value={String(node.props.imagePosition || "top")}
@@ -9210,6 +9403,7 @@ export default function UniversalBuilder({ target }: Props) {
                   { label: "", value: "left", title: "Left", icon: "AlignLeft" },
                   { label: "", value: "center", title: "Center", icon: "AlignCenter" },
                   { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                  { label: "", value: "justify", title: "Justify", icon: "AlignJustify" },
                 ]}
                 onChange={(value) => updateResponsiveProp("contentAlignment", value)}
               />
@@ -9300,13 +9494,16 @@ export default function UniversalBuilder({ target }: Props) {
           )}
 
           {node.type === "testimonial" && (
-            <>
+            <details open name={`connect-builder-testimonial-${node.id}`} style={{ border: "1px solid #dbe3ed", borderRadius: 8, background: "#fff" }}>
+              <summary style={{ padding: "10px 12px", cursor: "pointer", listStyle: "none", fontWeight: 700, color: "#334155" }}>Testimonial Item</summary>
+              <div style={{ padding: 10, borderTop: "1px solid #e2e8f0" }}>
               <Field label="Quote (Rich Text)">
                 <BuilderRichTextEditor value={String(node.props.quote || "")} onChange={(value) => updateProps("quote", value)} height={240} minHeight={190} />
               </Field>
               <TextControl label="Name" value={String(node.props.name || "")} onChange={(value) => updateProps("name", value)} />
               <TextControl label="Role" value={String(node.props.role || "")} onChange={(value) => updateProps("role", value)} />
-            </>
+            </div>
+            </details>
           )}
 
           {node.type === "call-to-action" && (
@@ -9696,6 +9893,18 @@ export default function UniversalBuilder({ target }: Props) {
                 onChange={(value) => updateResponsiveProp("size", value)}
                 allowAuto={false}
               />
+              <TextControl
+                label="Link URL"
+                value={String(node.props.link || node.props.url || "")}
+                onChange={(value) => updateProps("link", value)}
+                placeholder="https://example.com or /page/"
+              />
+              <SelectControl
+                label="Open Link In"
+                value={String(node.props.linkTarget || "_self")}
+                options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]}
+                onChange={(value) => updateProps("linkTarget", value)}
+              />
             </>
           )}
 
@@ -9709,14 +9918,15 @@ export default function UniversalBuilder({ target }: Props) {
           {(node.type === "accordion" || node.type === "tabs" || node.type === "social-icons" || node.type === "icon-list" || node.type === "price-list") && (
             <ControlGroup title="Items" defaultOpen>
               {repeaterItems.map((entry, index) => (
-                <div key={String(entry.id || index)} style={{ border: "1px solid #dbe3ed", borderRadius: 8, padding: 10, marginBottom: 10, background: "#fff" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-                    <strong style={{ fontSize: 12 }}>{node.type === "social-icons" ? `Social icon ${index + 1}` : node.type === "icon-list" ? `List item ${index + 1}` : `Item ${index + 1}`}</strong>
+                <details className={node.type === "icon-list" ? styles.iconListRepeaterItem : undefined} key={String(entry.id || index)} name={`connect-builder-repeater-${node.id}`} open={index === 0} style={{ border: "1px solid #dbe3ed", borderRadius: 6, marginBottom: 8, background: "#fff" }}>
+                  <summary className={node.type === "icon-list" ? styles.iconListRepeaterSummary : undefined} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 12px", cursor: "pointer", listStyle: "none", fontWeight: 700, color: "#334155" }}>
+                    <strong style={{ fontSize: 12 }}>{node.type === "social-icons" ? String(entry.label || entry.name || `Social icon ${index + 1}`) : node.type === "icon-list" ? String(entry.text || entry.label || `List item ${index + 1}`) : String(entry.title || entry.label || `Item ${index + 1}`)}</strong>
                     <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <button type="button" aria-label="Duplicate item" title="Duplicate item" style={BUTTON_STYLE} onClick={() => duplicateRepeaterItem(index)}><Copy size={14} /></button>
-                      <button type="button" aria-label="Remove item" title="Delete item" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => removeRepeaterItem(index)}><Trash2 size={14} /></button>
+                      <button type="button" aria-label="Duplicate item" title="Duplicate item" style={BUTTON_STYLE} onClick={(event) => { event.preventDefault(); event.stopPropagation(); duplicateRepeaterItem(index); }}><Copy size={14} /></button>
+                      <button type="button" aria-label="Remove item" title="Delete item" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={(event) => { event.preventDefault(); event.stopPropagation(); removeRepeaterItem(index); }}><Trash2 size={14} /></button>
                     </div>
-                  </div>
+                  </summary>
+                  <div style={{ padding: 10, borderTop: "1px solid #e2e8f0" }}>
                   {node.type === "social-icons" ? (
                     <>
                       <Field label="Social / Brand Icon (Optional)">
@@ -9743,32 +9953,62 @@ export default function UniversalBuilder({ target }: Props) {
                       ) : null}
                     </>
                   ) : node.type === "icon-list" ? (
-                    <details style={{ border: "1px solid #dbe3ed", borderRadius: 7, marginTop: 8, background: "#fff" }}>
-                      <summary style={{ cursor: "pointer", padding: "10px 12px", fontSize: 12, fontWeight: 700, color: "#334155" }}>{String(entry.text || entry.label || `List item ${index + 1}`)}</summary>
-                      <div style={{ padding: 12, borderTop: "1px solid #e2e8f0" }}>
-                        <TextControl label="Text" value={String(entry.text || entry.label || "")} onChange={(value) => updateRepeaterItem(index, { text: value })} />
-                        <Field label="Icon">
-                          <div style={{ display: "grid", gridTemplateColumns: "64px 1fr", gap: 10, alignItems: "stretch" }}>
-                            <div style={{ minHeight: 64, display: "flex", alignItems: "center", justifyContent: "center", background: "#f1f5f9", border: "1px solid #dbe3ed", borderRadius: 6 }}>
-                              {entry.iconImage ? <img src={safeMediaUrl(String(entry.iconImage))} alt="" style={{ width: 40, height: 40, objectFit: "contain" }} /> : (() => { const iconName = typeof entry.iconName === "string" ? entry.iconName : "Check"; const IconPreview = iconName ? themeIcons[iconName] : null; return IconPreview ? <IconPreview size={30} color={String(node.props.iconColor || "#3984e8")} /> : <span style={{ color: "#94a3b8", fontSize: 11 }}>No Icon</span>; })()}
+                    <>
+                      <TextControl
+                        label="Text"
+                        value={String(entry.text || entry.label || "")}
+                        onChange={(value) => updateRepeaterItem(index, { text: value })}
+                        placeholder="Enter list item text"
+                      />
+                      <Field label="Icon">
+                        <button
+                          type="button"
+                          className={styles.iconListPicker}
+                          aria-label="Choose list item icon"
+                          title="Choose Icon"
+                          onClick={() => setIconPickerTarget({ kind: "repeaterItem", index, key: "items", value: String(entry.iconName || "Check") })}
+                        >
+                          {entry.iconImage ? (
+                            <img src={safeMediaUrl(String(entry.iconImage))} alt="" style={{ maxWidth: 44, maxHeight: 44, objectFit: "contain" }} />
+                          ) : (() => {
+                            const iconName = typeof entry.iconName === "string" ? entry.iconName : "";
+                            const IconPreview = iconName ? themeIcons[iconName] : null;
+                            return IconPreview ? <IconPreview size={30} color={String(node.props.iconColor || "#3984e8")} /> : <span className={styles.iconListPickerPlus}><Plus size={20} /></span>;
+                          })()}
+                        </button>
+                        <div className={styles.iconListMediaActions}>
+                          <button type="button" style={BUTTON_STYLE} onClick={() => setIconPickerTarget({ kind: "repeaterItem", index, key: "items", value: String(entry.iconName || "Check") })}>Choose Icon</button>
+                          <button type="button" style={BUTTON_STYLE} onClick={() => void openMediaLibrary("repeaterIcon", index)}><ImageIcon size={14} /> Media Library</button>
+                          <button type="button" style={BUTTON_STYLE} onClick={() => openImageUpload("repeaterIcon", index)}><Upload size={14} /> Upload</button>
+                          {entry.iconImage ? <button type="button" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => updateRepeaterItem(index, { iconImage: "", iconMediaId: "" })}>Remove Image</button> : null}
+                        </div>
+                      </Field>
+                      <Field label="Link">
+                        <div className={styles.iconListLinkRow}>
+                          <input
+                            type="text"
+                            value={String(entry.url || "")}
+                            onChange={(event) => updateRepeaterItem(index, { url: event.target.value, linkType: "normal" })}
+                            placeholder="Type or paste your URL"
+                            list="builder-link-targets"
+                            onFocus={() => void loadLinkSuggestions()}
+                            style={CONTROL_STYLE}
+                          />
+                          <details className={styles.iconListLinkSettings}>
+                            <summary aria-label="Link settings" title="Link settings"><Settings2 size={16} /></summary>
+                            <div className={styles.iconListLinkPopover}>
+                              <SelectControl label="Link Type" value={String(entry.linkType || "normal")} options={[{ label: "Custom Link", value: "normal" }, { label: "Dynamic Link", value: "dynamic" }]} onChange={(value) => updateRepeaterItem(index, { linkType: value })} />
+                              {entry.linkType === "dynamic" ? (
+                                <SelectControl label="Dynamic Link" value={String(entry.dynamicLink || "current-page")} options={[{ label: "Current Page", value: "current-page" }, { label: "Homepage", value: "homepage" }]} onChange={(value) => updateRepeaterItem(index, { dynamicLink: value })} />
+                              ) : (
+                                <SelectControl label="Open Link In" value={String(entry.linkTarget || "_self")} options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]} onChange={(value) => updateRepeaterItem(index, { linkTarget: value })} />
+                              )}
                             </div>
-                            <div style={{ display: "grid", gap: 6 }}>
-                              <button type="button" style={BUTTON_STYLE} onClick={() => setIconPickerTarget({ kind: "repeaterItem", index, key: "items", value: String(entry.iconName ?? "Check") })}>{String(themeIconLabels[String(entry.iconName || "")] || entry.iconName || "No Icon â€” choose icon")}</button>
-                              <button type="button" style={BUTTON_STYLE} onClick={() => void openMediaLibrary("repeaterIcon", index)}><ImageIcon size={14} /> Media Library</button>
-                              <button type="button" style={BUTTON_STYLE} onClick={() => openImageUpload("repeaterIcon", index)}><Upload size={14} /> Upload Image</button>
-                            </div>
-                          </div>
-                          {entry.iconImage ? <button type="button" style={{ ...BUTTON_STYLE, marginTop: 7, color: "#b42318" }} onClick={() => updateRepeaterItem(index, { iconImage: "", iconMediaId: "" })}>Remove Image Icon</button> : null}
-                        </Field>
-                        <SelectControl label="Link Type" value={String(entry.linkType || "normal")} options={[{ label: "Custom Link", value: "normal" }, { label: "Dynamic Link", value: "dynamic" }]} onChange={(value) => updateRepeaterItem(index, { linkType: value })} />
-                        {entry.linkType === "dynamic" ? (
-                          <SelectControl label="Dynamic Link" value={String(entry.dynamicLink || "current-page")} options={[{ label: "Current Page", value: "current-page" }, { label: "Homepage", value: "homepage" }]} onChange={(value) => updateRepeaterItem(index, { dynamicLink: value })} />
-                        ) : (
-                          <TextControl label="Custom Link URL" value={String(entry.url || "")} onChange={(value) => updateRepeaterItem(index, { url: value })} placeholder="https://example.com or /page/" list="builder-link-targets" onFocus={() => void loadLinkSuggestions()} />
-                        )}
-                        {entry.linkType !== "dynamic" ? <SelectControl label="Open Link In" value={String(entry.linkTarget || "_self")} options={[{ label: "Same Window", value: "_self" }, { label: "New Window", value: "_blank" }]} onChange={(value) => updateRepeaterItem(index, { linkTarget: value })} /> : null}
-                      </div>
-                    </details>
+                          </details>
+                        </div>
+                        {entry.linkType === "dynamic" ? <p style={{ margin: "6px 0 0", fontSize: 11, color: "#64748b" }}>Dynamic: {String(entry.dynamicLink || "current-page")}</p> : null}
+                      </Field>
+                    </>
                   ) : node.type === "price-list" ? (
                     <><TextControl label="Title" value={String(entry.title || "")} onChange={(value) => updateRepeaterItem(index, { title: value })} /><TextControl label="Price" value={String(entry.price || "")} onChange={(value) => updateRepeaterItem(index, { price: value })} /><Field label="Description (Rich Text)"><BuilderRichTextEditor value={String(entry.description || "")} onChange={(value) => updateRepeaterItem(index, { description: value })} height={200} minHeight={160} /></Field></>
                   ) : (
@@ -9790,7 +10030,8 @@ export default function UniversalBuilder({ target }: Props) {
                       <Field label="Content (Rich Text)"><BuilderRichTextEditor value={String(entry.content || "")} onChange={(value) => updateRepeaterItem(index, { content: value })} height={220} minHeight={180} /></Field>
                     </>
                   )}
-                </div>
+                  </div>
+                </details>
               ))}
               <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={addRepeaterItem}><Plus size={15} /> Add Item</button>
               {node.type === "social-icons" ? <><UnitControl label="Icon Size" value={String(deviceProps.iconSize || "22px")} onChange={(value) => updateResponsiveProp("iconSize", value)} allowAuto={false} /><UnitControl label="Button Size" value={String(deviceProps.buttonSize || "40px")} onChange={(value) => updateResponsiveProp("buttonSize", value)} allowAuto={false} /><SelectControl label="Shape" value={String(deviceProps.shape || "circle")} options={["circle", "rounded", "square"].map((value) => ({ label: value, value }))} onChange={(value) => updateResponsiveProp("shape", value)} /></> : null}
@@ -9808,7 +10049,7 @@ export default function UniversalBuilder({ target }: Props) {
               <TextControl label="Read More Text" value={String(node.props.readMoreText || "Read More")} onChange={(value) => updateProps("readMoreText", value)} />
               {node.type === "post-tabs" ? <>
                 <strong style={{ display: "block", margin: "12px 0 6px" }}>Post Tabs</strong>
-                {(Array.isArray(node.props.tabs) ? node.props.tabs as Array<Record<string, unknown>> : []).map((tab, index) => <div key={String(tab.id || index)} style={{ border: "1px solid #dbe3ed", borderRadius: 8, padding: 8, marginBottom: 8 }}><TextControl label="Tab Title" value={String(tab.title || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], title: value }; updateProps("tabs", all); }} /><TextControl label="Category Slug" value={String(tab.categorySlug || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], categorySlug: value }; updateProps("tabs", all); }} /><button type="button" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={() => updateProps("tabs", (node.props.tabs as unknown[] || []).filter((_, i) => i !== index))}><Trash2 size={13} /> Remove Tab</button></div>)}
+                {(Array.isArray(node.props.tabs) ? node.props.tabs as Array<Record<string, unknown>> : []).map((tab, index) => <details key={String(tab.id || index)} name={`connect-builder-post-tabs-${node.id}`} open={index === 0} style={{ border: "1px solid #dbe3ed", borderRadius: 8, marginBottom: 8, background: "#fff" }}><summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 12px", cursor: "pointer", listStyle: "none", fontWeight: 700 }}><span>{String(tab.title || `Tab ${index + 1}`)}</span><span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><button type="button" aria-label="Duplicate post tab" style={BUTTON_STYLE} onClick={(event) => { event.preventDefault(); event.stopPropagation(); const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; const copy = { ...all[index], id: `post-tab-${Date.now()}-copy` }; all.splice(index + 1, 0, copy); updateProps("tabs", all); }}><Copy size={14} /></button><button type="button" aria-label="Delete post tab" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={(event) => { event.preventDefault(); event.stopPropagation(); updateProps("tabs", (node.props.tabs as unknown[] || []).filter((_, i) => i !== index)); }}><Trash2 size={14} /></button></span></summary><div style={{ padding: 10, borderTop: "1px solid #e2e8f0" }}><TextControl label="Tab Title" value={String(tab.title || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], title: value }; updateProps("tabs", all); }} /><TextControl label="Category Slug" value={String(tab.categorySlug || "")} onChange={(value) => { const all = [...(node.props.tabs as Array<Record<string, unknown>> || [])]; all[index] = { ...all[index], categorySlug: value }; updateProps("tabs", all); }} /></div></details>)}
                 <button type="button" style={{ ...BUTTON_STYLE, width: "100%" }} onClick={() => updateProps("tabs", [...(Array.isArray(node.props.tabs) ? node.props.tabs : []), { id: `post-tab-${Date.now()}`, title: "New Tab", categorySlug: "" }])}><Plus size={14} /> Add Post Tab</button>
               </> : null}
             </ControlGroup>
@@ -9877,11 +10118,16 @@ export default function UniversalBuilder({ target }: Props) {
               return (
                 <details
                   key={String(slide.id || slideIndex)}
+                  name={`connect-builder-slides-${node.id}`}
                   open={slideIndex === 0}
                   style={{ borderTop: "1px solid #e2e8f0", paddingTop: 10, marginTop: 10 }}
                 >
-                  <summary style={{ display: "flex", cursor: "pointer", fontWeight: 700 }}>
-                    Slide {slideIndex + 1}
+                  <summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "pointer", fontWeight: 700, listStyle: "none" }}>
+                    <span>Slide {slideIndex + 1}</span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <button type="button" aria-label="Duplicate slide" title="Duplicate slide" style={BUTTON_STYLE} onClick={(event) => { event.preventDefault(); event.stopPropagation(); const copy = { ...slide, id: `${String(slide.id || `slide-${slideIndex + 1}`)}-copy-${Date.now()}` }; updateProps("slides", [...slideEntries.slice(0, slideIndex + 1), copy, ...slideEntries.slice(slideIndex + 1)]); }}><Copy size={14} /></button>
+                      <button type="button" aria-label="Delete slide" title="Delete slide" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={(event) => { event.preventDefault(); event.stopPropagation(); removeSlide(slideIndex); }}><Trash2 size={14} /></button>
+                    </span>
                   </summary>
                   <div style={{ paddingTop: 10 }}>
                     <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
@@ -10016,6 +10262,7 @@ export default function UniversalBuilder({ target }: Props) {
                     {buttons.map((button, buttonIndex) => (
                       <details
                         key={`${slideIndex}-${buttonIndex}`}
+                        name={`connect-builder-slide-buttons-${node.id}-${slideIndex}`}
                         style={{ borderTop: "1px solid #e2e8f0", paddingTop: 8, marginTop: 8 }}
                       >
                         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
@@ -10161,13 +10408,6 @@ export default function UniversalBuilder({ target }: Props) {
                         </div>
                       </details>
                     ))}
-                    <button
-                      type="button"
-                      style={{ ...BUTTON_STYLE, width: "100%", marginTop: 12, color: "#b42318" }}
-                      onClick={() => removeSlide(slideIndex)}
-                    >
-                      <Trash2 size={15} /> Remove Slide
-                    </button>
                   </div>
                 </details>
               );
@@ -10216,7 +10456,15 @@ export default function UniversalBuilder({ target }: Props) {
                       : { url: typeof item === "string" ? item : "" };
                     const mediaUrl = String(entry.url || entry.src || "");
                     return (
-                      <div key={String(entry.id || index)} style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
+                      <details key={String(entry.id || index)} name={`connect-builder-carousel-${node.id}`} open={index === 0} style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
+                        <summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "pointer", listStyle: "none", fontWeight: 700, color: "#334155" }}>
+                          <span>Image {index + 1}{entry.alt ? ` — ${String(entry.alt)}` : ""}</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                            <button type="button" aria-label="Duplicate carousel item" title="Duplicate item" style={BUTTON_STYLE} onClick={(event) => { event.preventDefault(); event.stopPropagation(); const copy = { ...entry, id: `carousel-item-${Date.now()}-${index}` }; updateProps(listKey, [...items.slice(0, index + 1), copy, ...items.slice(index + 1)]); }}><Copy size={14} /></button>
+                            <button type="button" aria-label="Delete carousel item" title="Delete item" style={{ ...BUTTON_STYLE, color: "#b42318" }} onClick={(event) => { event.preventDefault(); event.stopPropagation(); updateProps(listKey, items.filter((_, itemIndex) => itemIndex !== index)); }}><Trash2 size={14} /></button>
+                          </span>
+                        </summary>
+                        <div style={{ padding: "10px 0" }}>
                         {mediaUrl ? (
                           <img src={safeMediaUrl(mediaUrl)} alt="" style={{ width: "100%", maxHeight: 100, objectFit: "cover", display: "block", marginBottom: 6 }} />
                         ) : null}
@@ -10255,14 +10503,9 @@ export default function UniversalBuilder({ target }: Props) {
                             <X size={15} /> Remove Image Reference
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          style={{ ...BUTTON_STYLE, width: "100%", marginTop: 6 }}
-                          onClick={() => updateProps(listKey, items.filter((_, itemIndex) => itemIndex !== index))}
-                        >
-                          <Trash2 size={15} /> Remove Item
-                        </button>
-                      </div>
+
+                        </div>
+                      </details>
                     );
                   })}
                   <button
@@ -10551,12 +10794,12 @@ export default function UniversalBuilder({ target }: Props) {
                 label="Justify Content"
                 value={String(getResponsiveValue(node.styles.justifyContent, device) || "flex-start")}
                 options={[
-                  { label: "", value: "flex-start", title: "Start", icon: "AlignHorizontalJustifyStart" },
-                  { label: "", value: "center", title: "Center", icon: "AlignHorizontalJustifyCenter" },
-                  { label: "", value: "flex-end", title: "End", icon: "AlignHorizontalJustifyEnd" },
-                  { label: "", value: "space-between", title: "Space Between", icon: "AlignHorizontalSpaceBetween" },
-                  { label: "", value: "space-around", title: "Space Around", icon: "AlignHorizontalSpaceAround" },
-                  { label: "", value: "space-evenly", title: "Space Evenly", icon: "AlignHorizontalDistributeCenter" },
+                  { label: "", value: "flex-start", title: "Start", icon: selectedDirection.startsWith("column") ? "AlignVerticalJustifyStart" : "AlignHorizontalJustifyStart" },
+                  { label: "", value: "center", title: "Center", icon: selectedDirection.startsWith("column") ? "AlignVerticalJustifyCenter" : "AlignHorizontalJustifyCenter" },
+                  { label: "", value: "flex-end", title: "End", icon: selectedDirection.startsWith("column") ? "AlignVerticalJustifyEnd" : "AlignHorizontalJustifyEnd" },
+                  { label: "", value: "space-between", title: "Space Between", icon: selectedDirection.startsWith("column") ? "AlignVerticalSpaceBetween" : "AlignHorizontalSpaceBetween" },
+                  { label: "", value: "space-around", title: "Space Around", icon: selectedDirection.startsWith("column") ? "AlignVerticalSpaceAround" : "AlignHorizontalSpaceAround" },
+                  { label: "", value: "space-evenly", title: "Space Evenly", icon: selectedDirection.startsWith("column") ? "AlignVerticalDistributeCenter" : "AlignHorizontalDistributeCenter" },
                 ]}
                 onChange={(value) => updateResponsiveStyle("justifyContent", value)}
               />
@@ -10564,10 +10807,10 @@ export default function UniversalBuilder({ target }: Props) {
                 label="Align Items"
                 value={String(getResponsiveValue(node.styles.alignItems, device) || "stretch")}
                 options={[
-                  { label: "", value: "flex-start", title: "Start", icon: "AlignVerticalJustifyStart" },
-                  { label: "", value: "center", title: "Center", icon: "AlignVerticalJustifyCenter" },
-                  { label: "", value: "flex-end", title: "End", icon: "AlignVerticalJustifyEnd" },
-                  { label: "", value: "stretch", title: "Stretch", icon: "StretchVertical" },
+                  { label: "", value: "flex-start", title: "Start", icon: selectedDirection.startsWith("column") ? "AlignHorizontalJustifyStart" : "AlignVerticalJustifyStart" },
+                  { label: "", value: "center", title: "Center", icon: selectedDirection.startsWith("column") ? "AlignHorizontalJustifyCenter" : "AlignVerticalJustifyCenter" },
+                  { label: "", value: "flex-end", title: "End", icon: selectedDirection.startsWith("column") ? "AlignHorizontalJustifyEnd" : "AlignVerticalJustifyEnd" },
+                  { label: "", value: "stretch", title: "Stretch", icon: selectedDirection.startsWith("column") ? "StretchHorizontal" : "StretchVertical" },
                   { label: "", value: "baseline", title: "Baseline", icon: "Baseline" },
                 ]}
                 onChange={(value) => updateResponsiveStyle("alignItems", value)}
@@ -11001,14 +11244,10 @@ export default function UniversalBuilder({ target }: Props) {
     const node = selectedNode;
     const deviceProps = resolveBuilderProps(node.props, device);
     const resolvedNodeStyles = resolveBuilderStyles(node.styles, device);
-    const imageBoxTextStyleKey =
-      imageBoxTextTarget === "title"
-        ? "imageBoxTitle"
-        : "imageBoxDescription";
-    const imageBoxTextStyle =
-      node.type === "image-box"
-        ? resolvedNodeStyles[imageBoxTextStyleKey] || {}
-        : undefined;
+    const imageBoxTextStyleKey = getBuilderTextBoxStyleKey(node.type, imageBoxTextTarget);
+    const imageBoxTextStyle = isBuilderTextBoxType(node.type)
+      ? resolvedNodeStyles[imageBoxTextStyleKey] || {}
+      : undefined;
     const imageBoxImageBorderState = getStyleGroupState("imageBoxImageBorder");
     const imageBoxImageStyle = resolvedNodeStyles.imageBoxImage || {};
     const imageBoxImageBorder = imageBoxImageBorderState === "normal"
@@ -11019,6 +11258,13 @@ export default function UniversalBuilder({ target }: Props) {
     const typographyState = getStyleGroupState("typography");
     const borderState = getStyleGroupState("border");
     const shadowState = getStyleGroupState("shadow");
+    const activeBoxShadow = String(
+      shadowState === "normal"
+        ? resolvedNodeStyles.boxShadow || ""
+        : resolveBuilderStyleInteraction(resolvedNodeStyles, shadowState).boxShadow || "",
+    );
+    const shadowColorMatch = activeBoxShadow.match(/rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-f]{3,8}/i);
+    const shadowColor = shadowColorMatch?.[0] || "rgba(0, 0, 0, 0.12)";
     const opacityState = getStyleGroupState("opacity");
     const filtersState = getStyleGroupState("filters");
     const menuVisualState = getSpecialStyleState("menu");
@@ -11080,34 +11326,26 @@ export default function UniversalBuilder({ target }: Props) {
     };
 
     const gradient = background.gradient || {};
-    const textColorStyle =
-      node.type === "image-box"
-        ? textColorState === "normal"
-          ? imageBoxTextStyle?.color
-          : imageBoxTextStyle?.hoverColor
-        : textColorState === "normal"
-          ? resolvedNodeStyles.color
-          : resolveBuilderStyleInteraction(
-              resolvedNodeStyles,
-              textColorState,
-            ).color;
+    const textColorStyle = isBuilderTextBoxType(node.type)
+      ? textColorState === "normal"
+        ? imageBoxTextStyle?.color
+        : imageBoxTextStyle?.hoverColor
+      : textColorState === "normal"
+        ? resolvedNodeStyles.color
+        : resolveBuilderStyleInteraction(resolvedNodeStyles, textColorState).color;
     const currentTextColor = getResponsiveScalar(
       textColorStyle,
       device,
     );
-    const typographyStyle =
-      node.type === "image-box"
-        ? typographyState === "normal"
-          ? imageBoxTextStyle?.typography || {}
-          : imageBoxTextStyle?.hoverTypography || {}
-        : typographyState === "normal"
-          ? resolvedNodeStyles.typography || {}
-          : resolveBuilderStyleInteraction(
-              resolvedNodeStyles,
-              typographyState,
-            ).typography || {};
+    const typographyStyle = isBuilderTextBoxType(node.type)
+      ? typographyState === "normal"
+        ? imageBoxTextStyle?.typography || {}
+        : imageBoxTextStyle?.hoverTypography || {}
+      : typographyState === "normal"
+        ? resolvedNodeStyles.typography || {}
+        : resolveBuilderStyleInteraction(resolvedNodeStyles, typographyState).typography || {};
     const updateImageBoxTextColor = (value: string) => {
-      if (!selectedId) return;
+      if (!selectedId || !isBuilderTextBoxType(node.type)) return;
       const styleKey = imageBoxTextStyleKey;
       const colorKey =
         textColorState === "normal" ? "color" : "hoverColor";
@@ -11433,11 +11671,47 @@ export default function UniversalBuilder({ target }: Props) {
         ) : null}
         {(node.type === "icon" || node.type === "icon-box" || node.type === "social-icons") ? (
           <ControlGroup title="Icon Styling" defaultOpen>
-            <ColorControl label="Icon Color" value={String(deviceProps.iconColor || "#3984e8")} onChange={(value) => updateResponsiveProp("iconColor", value)} />
+            <ColorControl label={node.type === "social-icons" ? "Normal Icon Color" : "Icon Color"} value={String(deviceProps.iconColor || "#3984e8")} onChange={(value) => { if (node.type === "social-icons") updateProps("useBrandColors", false); updateResponsiveProp("iconColor", value); }} />
             <UnitControl label="Icon Size" value={String(deviceProps.iconSize || deviceProps.size || "24px")} onChange={(value) => updateResponsiveProp(node.type === "icon" ? "size" : "iconSize", value)} allowAuto={false} />
+            {node.type === "icon" ? (
+              <>
+                <SelectControl
+                  label="View"
+                  value={String(deviceProps.iconView || "default")}
+                  options={[
+                    { label: "Default", value: "default" },
+                    { label: "Stacked (Background)", value: "stacked" },
+                    { label: "Framed (Border)", value: "framed" },
+                  ]}
+                  onChange={(value) => updateResponsiveProp("iconView", value)}
+                />
+                {deviceProps.iconView === "stacked" || deviceProps.iconView === "framed" ? (
+                  <>
+                    <SelectControl
+                      label="Shape"
+                      value={String(deviceProps.iconShape || "circle")}
+                      options={[{ label: "Circle", value: "circle" }, { label: "Square", value: "square" }]}
+                      onChange={(value) => updateResponsiveProp("iconShape", value)}
+                    />
+                    <UnitControl label="Icon Padding" value={String(deviceProps.iconPadding || "10px")} onChange={(value) => updateResponsiveProp("iconPadding", value)} allowAuto={false} />
+                    {deviceProps.iconView === "stacked" ? (
+                      <ColorControl label="Background Color" value={String(deviceProps.iconBackground || "#0c2f55")} onChange={(value) => updateResponsiveProp("iconBackground", value)} />
+                    ) : (
+                      <>
+                        <ColorControl label="Frame Color" value={String(deviceProps.iconFrameColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("iconFrameColor", value)} />
+                        <UnitControl label="Frame Width" value={String(deviceProps.iconFrameWidth || "1px")} onChange={(value) => updateResponsiveProp("iconFrameWidth", value)} allowAuto={false} />
+                      </>
+                    )}
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {node.type === "social-icons" ? (
               <>
-                <ColorControl label="Icon Background" value={String(deviceProps.iconBackground || "#0c2f55")} onChange={(value) => updateResponsiveProp("iconBackground", value)} />
+                <Field label="Use Brand Default Colors"><input type="checkbox" checked={deviceProps.useBrandColors !== false} onChange={(event) => updateProps("useBrandColors", event.target.checked)} /></Field>
+                <ColorControl label="Background Color" value={String(deviceProps.iconBackground || "transparent")} onChange={(value) => updateResponsiveProp("iconBackground", value)} />
+                <ColorControl label="Hover Icon Color" value={String(deviceProps.hoverIconColor || "#ffffff")} onChange={(value) => updateResponsiveProp("hoverIconColor", value)} />
+                <ColorControl label="Hover Background Color" value={String(deviceProps.hoverBackgroundColor || "#0c2f55")} onChange={(value) => updateResponsiveProp("hoverBackgroundColor", value)} />
                 <UnitControl label="Button Size" value={String(deviceProps.buttonSize || "40px")} onChange={(value) => updateResponsiveProp("buttonSize", value)} allowAuto={false} />
                 <UnitControl label="Icon Gap" value={String(deviceProps.iconGap ?? deviceProps.gap ?? "12px")} onChange={(value) => updateResponsiveProp("iconGap", value)} allowAuto={false} />
                 <SelectControl
@@ -11450,16 +11724,28 @@ export default function UniversalBuilder({ target }: Props) {
                   onChange={(value) => updateResponsiveProp("layoutMode", value)}
                 />
                   <SelectControl
-                    label="Alignment"
-                    value={String(deviceProps.alignment || "inherit")}
+                    label="Horizontal Alignment"
+                    value={String(deviceProps.horizontalAlignment || deviceProps.alignment || "inherit")}
                     options={[
                       { label: "Default (Container)", value: "inherit" },
                       { label: "Left", value: "left" },
                       { label: "Center", value: "center" },
                       { label: "Right", value: "right" },
                     ]}
-                    onChange={(value) => updateResponsiveProp("alignment", value)}
+                    onChange={(value) => updateResponsiveProp("horizontalAlignment", value)}
                   />
+                  <SelectControl
+                    label="Vertical Alignment"
+                    value={String(deviceProps.verticalAlignment || "inherit")}
+                    options={[
+                      { label: "Default (Container)", value: "inherit" },
+                      { label: "Top", value: "top" },
+                      { label: "Center", value: "center" },
+                      { label: "Bottom", value: "bottom" },
+                    ]}
+                    onChange={(value) => updateResponsiveProp("verticalAlignment", value)}
+                  />
+                  <p className={styles.mutedText}>Vertical alignment uses the available height of the parent container.</p>
 
 
                 <UnitControl label="Shape Radius" value={String(deviceProps.shapeRadius || (deviceProps.shape === "square" ? "4px" : deviceProps.shape === "rounded" ? "10px" : "999px"))} onChange={(value) => updateResponsiveProp("shapeRadius", value)} allowAuto={false} />
@@ -11641,18 +11927,13 @@ export default function UniversalBuilder({ target }: Props) {
             />
           </ControlGroup>
         ) : null}
-        {node.type === "image-box" ? (
-          <ControlGroup title="Image Box Text" defaultOpen>
+        {isBuilderTextBoxType(node.type) ? (
+          <ControlGroup title={`${node.type === "icon-box" ? "Icon Box" : "Image Box"} Text`} defaultOpen>
             <SelectControl
               label="Text Element"
               value={imageBoxTextTarget}
-              options={[
-                { label: "Title", value: "title" },
-                { label: "Description", value: "description" },
-              ]}
-              onChange={(value) =>
-                setImageBoxTextTarget(value as "title" | "description")
-              }
+              options={[{ label: "Title", value: "title" }, { label: "Description", value: "description" }]}
+              onChange={(value) => setImageBoxTextTarget(value as "title" | "description")}
             />
             {renderStyleStateControl("textColor")}
             <ColorControl
@@ -11661,22 +11942,32 @@ export default function UniversalBuilder({ target }: Props) {
               onChange={updateImageBoxTextColor}
             />
           </ControlGroup>
-        ) : !LAYOUT_TYPES.has(node.type) && !["menu", "tabs", "post-tabs"].includes(node.type) ? (
+        ) : !LAYOUT_TYPES.has(node.type) && TEXT_TYPOGRAPHY_WIDGET_TYPES.has(node.type) && !["menu", "tabs", "post-tabs"].includes(node.type) ? (
           <ControlGroup title={node.type === "heading" ? "Heading Text Color" : "Text Color"} defaultOpen>
             {renderStyleStateControl("textColor")}
             <ColorControl
               label="Text Color"
-              value={String(
-                currentTextColor ??
-                  (textColorState === "normal" ? "#334155" : ""),
-              )}
+              value={String(currentTextColor ?? (textColorState === "normal" ? "#334155" : ""))}
               onChange={(value) => {
-                if (textColorState === "normal") {
-                  updateResponsiveStyle("color", value);
-                } else {
-                  updateResponsiveStyle("colorHover", value);
-                }
+                if (textColorState === "normal") updateResponsiveStyle("color", value);
+                else updateResponsiveStyle("colorHover", value);
               }}
+            />
+          </ControlGroup>
+        ) : null}
+
+        {isBuilderTextBoxType(node.type) ? (
+          <ControlGroup title="Content Alignment" defaultOpen>
+            <SegmentedControl
+              label="Text Alignment"
+              value={String(deviceProps.contentAlignment || "center")}
+              options={[
+                { label: "", value: "left", title: "Left", icon: "AlignLeft" },
+                { label: "", value: "center", title: "Center", icon: "AlignCenter" },
+                { label: "", value: "right", title: "Right", icon: "AlignRight" },
+                { label: "", value: "justify", title: "Justify", icon: "AlignJustify" },
+              ]}
+              onChange={(value) => updateResponsiveProp("contentAlignment", value)}
             />
           </ControlGroup>
         ) : null}
@@ -12055,10 +12346,10 @@ export default function UniversalBuilder({ target }: Props) {
           </p>
         </ControlGroup>
 
-        {!LAYOUT_TYPES.has(node.type) ? (
+        {!LAYOUT_TYPES.has(node.type) && TEXT_TYPOGRAPHY_WIDGET_TYPES.has(node.type) ? (
         <ControlGroup
           title={
-            node.type === "image-box"
+            isBuilderTextBoxType(node.type)
               ? `${imageBoxTextTarget === "title" ? "Title" : "Description"} Typography`
               : "Typography"
           }
@@ -12081,20 +12372,13 @@ export default function UniversalBuilder({ target }: Props) {
               if (!selectedId) return;
               const token = globalStyles.fonts.find((font) => font.id === value);
               const nextTypography: BuilderTypography = {
-                ...(resolvedNodeStyles.typography || {}),
+                ...typographyStyle,
                 fontFamily: token ? `var(--builder-font-${value})` : "",
                 ...(token?.weight ? { fontWeight: `var(--builder-font-weight-${value})` } : {}),
                 ...(token?.size ? { fontSize: { desktop: `var(--builder-font-size-${value})` } } : {}),
                 ...(token?.lineHeight ? { lineHeight: `var(--builder-font-line-height-${value})` } : {}),
               };
-              if (typographyState === "normal") {
-                commitRoot(updateTree(layout.root, selectedId, (currentNode) => ({
-                  ...currentNode,
-                  styles: setBuilderStyleForDevice(currentNode.styles, "typography", nextTypography, device),
-                })));
-              } else {
-                updateInteractionStyle(typographyState, "typography", nextTypography);
-              }
+              replaceTypography(nextTypography, typographyState);
             }}
           />
           <TextControl
@@ -12534,19 +12818,25 @@ export default function UniversalBuilder({ target }: Props) {
           {renderStyleStateControl("shadow")}
           <TextControl
             label="Box Shadow"
-            value={String(
-              shadowState === "normal"
-                ? resolvedNodeStyles.boxShadow || ""
-                : resolveBuilderStyleInteraction(
-                    resolvedNodeStyles,
-                    shadowState,
-                  ).boxShadow || "",
-            )}
+            value={activeBoxShadow}
             onChange={(value) => {
               if (shadowState === "normal") updateSimpleStyle("boxShadow", value);
               else updateSimpleStyle("boxShadowHover", value);
             }}
             placeholder="0 4px 12px rgba(0,0,0,.12)"
+          />
+          <ColorControl
+            label="Shadow Color"
+            value={shadowColor}
+            onChange={(value) => {
+              const base = activeBoxShadow && activeBoxShadow !== "none"
+                ? activeBoxShadow
+                : "0 4px 12px rgba(0, 0, 0, 0.12)";
+              const existing = base.match(/rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-f]{3,8}/i)?.[0];
+              const nextShadow = existing ? base.replace(existing, value) : `${base} ${value}`;
+              if (shadowState === "normal") updateSimpleStyle("boxShadow", nextShadow);
+              else updateSimpleStyle("boxShadowHover", nextShadow);
+            }}
           />
 
         </ControlGroup>
@@ -13572,7 +13862,19 @@ export default function UniversalBuilder({ target }: Props) {
                             <PaletteWidget
                               key={widget.type}
                               widget={widget}
-                              onAdd={() => addWidget(widget.type)}
+                              onAdd={() => {
+                                if (widget.type === "section") {
+                                  const selectedRoot = selectedId
+                                    ? layout.root.find((rootNode) => getAllNodeIds([rootNode]).includes(selectedId))
+                                    : null;
+                                  const selectedRootIndex = selectedRoot
+                                    ? layout.root.findIndex((rootNode) => rootNode.id === selectedRoot.id)
+                                    : -1;
+                                  addSection(selectedRootIndex >= 0 ? selectedRootIndex + 1 : undefined);
+                                } else {
+                                  addWidget(widget.type);
+                                }
+                              }}
                             />
                           ))}
                         </div>
@@ -13881,9 +14183,58 @@ export default function UniversalBuilder({ target }: Props) {
           <section className={styles.canvasArea}>
             <div className={styles.canvasTopbar}>
               <span>{KIND_LABELS[target.kind]} Editor</span>
-              <span className={styles.canvasHint}>
-                {device.toUpperCase()} Â· Select any element to edit; drag its box to move; right-click for actions
-              </span>
+              <div className={styles.canvasZoomControls} role="group" aria-label="Canvas zoom controls">
+                <button
+                  type="button"
+                  className={styles.canvasZoomButton}
+                  aria-label="Zoom out"
+                  title="Zoom out by 10%"
+                  onClick={() => {
+                    setCanvasZoomMode("manual");
+                    setCanvasFitScale((current) => Math.max(0.25, Math.round((current - 0.1) * 100) / 100));
+                  }}
+                >
+                  <Minus size={13} aria-hidden="true" />
+                </button>
+                <span className={styles.canvasZoomValue} aria-live="polite">{Math.round(canvasFitScale * 100)}%</span>
+                <button
+                  type="button"
+                  className={styles.canvasZoomButton}
+                  aria-label="Zoom in"
+                  title="Zoom in by 10%"
+                  onClick={() => {
+                    setCanvasZoomMode("manual");
+                    setCanvasFitScale((current) => Math.min(1.5, Math.round((current + 0.1) * 100) / 100));
+                  }}
+                >
+                  <Plus size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={styles.canvasZoomFitButton}
+                  title="Fit canvas to editor width"
+                  onClick={() => {
+                    const scrollElement = canvasScrollRef.current;
+                    if (!scrollElement) return;
+                    const computed = window.getComputedStyle(scrollElement);
+                    const horizontalPadding =
+                      (Number.parseFloat(computed.paddingLeft) || 0) +
+                      (Number.parseFloat(computed.paddingRight) || 0);
+                    const parentWidth = scrollElement.parentElement?.getBoundingClientRect().width || 0;
+                    const measuredWidth = Math.max(
+                      scrollElement.clientWidth || 0,
+                      scrollElement.getBoundingClientRect().width || 0,
+                      parentWidth,
+                    );
+                    const availableWidth = measuredWidth - horizontalPadding;
+                    if (!Number.isFinite(availableWidth) || availableWidth < 240) return;
+                    setCanvasZoomMode("fit");
+                    setCanvasFitScale(Math.max(0.25, Math.min(1, availableWidth / canvasBaseWidth)));
+                  }}
+                >
+                  Fit
+                </button>
+              </div>
             </div>
 
             <div ref={canvasScrollRef} className={styles.canvasScroll}>
@@ -14511,3 +14862,8 @@ export default function UniversalBuilder({ target }: Props) {
 // CONNECT_BUILDER_ELEMENTOR_LAYOUT_CLEANUP_V1
 /* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 START */
 // CONNECT_BUILDER_ELEMENTOR_LAYOUT_PARITY_V2
+
+
+// CONNECT_BUILDER_SELECTED_BOX_INSERTION_V1
+
+// CONNECT_BUILDER_CANVAS_FIT_NO_SCROLL_V1

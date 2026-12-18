@@ -1691,3 +1691,204 @@
 }
 /* CONNECT ELEMENTOR 4.4.2 LAYOUT PARITY V1 END */
 /* CONNECT_BUILDER_ELEMENTOR_LAYOUT_CSS_V2 */
+
+
+/* CONNECT_BUILDER_CANVAS_SIZE_INCREASE_V1 */
+.canvasScroll {
+  /* Fit mode stays centered without introducing overflow; manual zoom remains safely reachable. */
+  justify-content: safe center;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.canvas {
+  /* Auto margins center the canvas when it fits and collapse safely when it overflows. */
+  margin-left: auto;
+  margin-right: auto;
+}
+.canvasZoomControls {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #dbe3ed;
+  border-radius: 6px;
+  background: #ffffff;
+}
+.canvasZoomButton {
+  display: grid;
+  width: 25px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+}
+.canvasZoomButton:hover,
+.canvasZoomFitButton:hover {
+  border-color: #3984e8;
+  background: #eff6ff;
+  color: #174f91;
+}
+.canvasZoomValue {
+  min-width: 42px;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.canvasZoomFitButton {
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (max-width: 720px) {
+  .canvasZoomControls {
+    order: 2;
+  }
+}
+
+/* CONNECT_BUILDER_CANVAS_FIT_NO_SCROLL_V1 */
+
+
+/* CONNECT_BUILDER_REFERENCE_ICON_LIST_DESIGN_V5 */
+.iconListRepeaterItem {
+  border-radius: 4px !important;
+  overflow: visible;
+}
+.iconListRepeaterItem > summary {
+  min-height: 38px;
+  padding: 9px 10px !important;
+  gap: 8px;
+  background: #fff;
+}
+.iconListRepeaterItem > summary::-webkit-details-marker {
+  display: none;
+}
+.iconListRepeaterItem[open] > summary {
+  color: #e87524 !important;
+  border-bottom: 1px solid #e5e7eb;
+}
+.iconListRepeaterItem[open] > summary strong {
+  color: #e87524 !important;
+}
+.iconListRepeaterItem > div {
+  padding: 12px 10px !important;
+  background: #fff;
+}
+.iconListPicker {
+  display: flex;
+  width: 100%;
+  min-height: 76px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d1d5db;
+  border-radius: 3px;
+  background: #e5e7eb;
+  color: #64748b;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.iconListPicker:hover {
+  background: #dde1e5;
+  border-color: #aeb7c2;
+}
+.iconListPickerPlus {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(255,255,255,.85);
+  color: #64748b;
+}
+.iconListMediaActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 7px;
+}
+.iconListLinkRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.iconListLinkRow > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.iconListLinkSettings {
+  position: relative;
+  flex: 0 0 34px;
+}
+.iconListLinkSettings > summary {
+  display: flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+  list-style: none;
+}
+.iconListLinkSettings > summary::-webkit-details-marker {
+  display: none;
+}
+.iconListLinkPopover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 30;
+  width: 220px;
+  padding: 10px;
+  border: 1px solid #dbe3ed;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(15,23,42,.14);
+}
+
+/* CONNECT_BUILDER_CHECKBOX_ROW_V7 */
+.builder label:has(input[type="checkbox"]) {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 6px;
+  margin-bottom: 13px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
+  align-content: center;
+}
+
+.builder label:has(input[type="checkbox"]) > span {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.builder input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #1764c0;
+  cursor: pointer;
+}

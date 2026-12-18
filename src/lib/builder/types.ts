@@ -364,6 +364,8 @@ export type BuilderStyle = {
   typography?: BuilderTypography;
   imageBoxTitle?: BuilderImageBoxTextStyle;
   imageBoxDescription?: BuilderImageBoxTextStyle;
+  iconBoxTitle?: BuilderImageBoxTextStyle;
+  iconBoxDescription?: BuilderImageBoxTextStyle;
   imageBoxImage?: BuilderImageBoxImageStyle;
 
   color?: string | ResponsiveValue<string>;

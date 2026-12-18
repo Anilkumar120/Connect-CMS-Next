@@ -23,8 +23,7 @@
 .cardHeader > svg { color:#15803d; }
 .eyebrow { color:#8a929a; font-size:10px; font-weight:700; letter-spacing:.09em; }
 .colorList,.fontList { display:flex; flex-direction:column; gap:9px; }
-.colorRow { display:grid; grid-template-columns:42px minmax(0,1fr) 95px; align-items:center; gap:10px; padding:9px; border:1px solid #e8ebee; border-radius:7px; }
-.colorRow > input[type=color] { width:38px; height:38px; padding:3px; border:1px solid #d8dde2; border-radius:6px; background:#fff; }
+.colorRow { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:center; gap:10px; padding:9px; border:1px solid #e8ebee; border-radius:7px; }
 .colorFields { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .colorFields input,.hex,.fontRow input { min-width:0; width:100%; height:32px; box-sizing:border-box; padding:0 8px; border:1px solid #d9dee4; border-radius:5px; background:#fff; color:#24292f; font:inherit; font-size:12px; }
 .colorFields code,.fontName code { overflow:hidden; color:#9299a2; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
@@ -46,4 +45,4 @@
 .spinner { width:14px; height:14px; border:2px solid rgb(255 255 255 / 45%); border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media(max-width:950px) { .columns { grid-template-columns:1fr; } .previewCard { grid-column:auto; } }
-@media(max-width:650px) { .page { padding:16px; } .header { align-items:flex-start; flex-direction:column; } .headerActions { width:100%; } .headerActions button { flex:1; } .stats { grid-template-columns:1fr; } .fontRow { grid-template-columns:1fr; } .fontMeta { grid-column:auto; } .colorRow { grid-template-columns:40px minmax(0,1fr) 80px; } .preview h2 { font-size:22px; } }
+@media(max-width:650px) { .page { padding:16px; } .header { align-items:flex-start; flex-direction:column; } .headerActions { width:100%; } .headerActions button { flex:1; } .stats { grid-template-columns:1fr; } .fontRow { grid-template-columns:1fr; } .fontMeta { grid-column:auto; } .colorRow { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .preview h2 { font-size:22px; } }

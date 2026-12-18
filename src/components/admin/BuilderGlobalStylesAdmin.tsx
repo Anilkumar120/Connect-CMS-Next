@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Plus, Save, SwatchBook, Type } from "lucide-react";
 import type { BuilderGlobalStyles } from "@/lib/builder/types";
 import { DEFAULT_GLOBAL_STYLES } from "@/lib/builder/defaults";
 import styles from "./BuilderGlobalStylesAdmin.module.css";
+import BuilderColorPicker from "./BuilderColorPicker";
 
 const FONT_SUGGESTIONS = [
   "Arial, sans-serif",
@@ -131,12 +132,11 @@ export default function BuilderGlobalStylesAdmin() {
           <div className={styles.colorList}>
             {globalStyles.colors.map((color) => (
               <div className={styles.colorRow} key={color.id}>
-                <input aria-label={`${color.name} color`} type="color" value={/^#[0-9a-f]{6}$/i.test(color.value) ? color.value : "#3984e8"} onChange={(event) => updateColor(color.id, { value: event.target.value })} />
+                <BuilderColorPicker label={`${color.name} color`} value={color.value} onChange={(value) => updateColor(color.id, { value })} />
                 <div className={styles.colorFields}>
                   <input aria-label="Color name" value={color.name} onChange={(event) => updateColor(color.id, { name: event.target.value })} />
                   <code>--builder-color-{color.id}</code>
                 </div>
-                <input className={styles.hex} aria-label="Color hex value" value={color.value} onChange={(event) => updateColor(color.id, { value: event.target.value })} maxLength={9} />
               </div>
             ))}
           </div>

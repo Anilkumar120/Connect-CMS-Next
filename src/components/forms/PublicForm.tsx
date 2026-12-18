@@ -262,6 +262,7 @@ export default function PublicForm({
   const buttonLineHeight = safeCssValue(look.buttonLineHeight, "1.4");
   const buttonLetterSpacing = safeCssValue(look.buttonLetterSpacing, "0px");
   const buttonTextTransform = safeCssValue(look.buttonTextTransform, "none");
+  const buttonTopGap = safeCssValue(look.buttonTopGap, "24px");
   const buttonColumnWidth = ["25%", "33%", "50%", "66%", "75%", "100%"].includes(String(formSettings.buttonColumnWidth))
     ? String(formSettings.buttonColumnWidth)
     : "100%";
@@ -1148,18 +1149,42 @@ export default function PublicForm({
 
                 {/* Checkbox: multiple choices when options are provided; otherwise a single toggle. */}
                 {field.type === "checkbox" && (options.length > 0 ? (
-                  <div role="group" aria-label={fieldAccessibleLabel} style={{ display: "grid", gap: 8 }}>
+                  <div
+                    role="group"
+                    aria-label={fieldAccessibleLabel}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))",
+                      alignItems: "center",
+                      gap: 8,
+                      width: "100%",
+                      minWidth: 0,
+                    }}
+                  >
                     {options.map((option) => {
                       const selected = Array.isArray(values[field.id]) ? values[field.id] as string[] : [];
                       return (
-                        <label key={option} style={{ display: "flex", gap: 9, alignItems: "center", cursor: "pointer" }}>
+                        <label
+                          key={option}
+                          style={{
+                            display: "flex",
+                            gap: 9,
+                            alignItems: "center",
+                            cursor: "pointer",
+                            width: "100%",
+                            minWidth: 0,
+                            minHeight: 36,
+                            boxSizing: "border-box",
+                          }}
+                        >
                           <input
                             type="checkbox"
                             value={option}
                             checked={selected.includes(option)}
                             onChange={(event) => setValue(field.id, event.target.checked ? [...selected, option] : selected.filter((item) => item !== option))}
+                            style={{ flex: "0 0 auto" }}
                           />
-                          {option}
+                          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{option}</span>
                         </label>
                       );
                     })}
@@ -1311,7 +1336,7 @@ export default function PublicForm({
           </p>
         )}
 
-        <div style={{ width: buttonColumnWidth, maxWidth: "100%", marginLeft: buttonAlignment === "right" || buttonAlignment === "center" ? "auto" : 0, marginRight: buttonAlignment === "center" ? "auto" : 0, display: "flex", justifyContent: stepCount > 1 ? "space-between" : buttonAlignment === "center" ? "center" : buttonAlignment === "right" ? "flex-end" : "flex-start", gap: 10, marginTop: 24 }}>
+        <div style={{ width: buttonColumnWidth, maxWidth: "100%", marginLeft: buttonAlignment === "right" || buttonAlignment === "center" ? "auto" : 0, marginRight: buttonAlignment === "center" ? "auto" : 0, display: "flex", justifyContent: stepCount > 1 ? "space-between" : buttonAlignment === "center" ? "center" : buttonAlignment === "right" ? "flex-end" : "flex-start", gap: 10, marginTop: buttonTopGap }}>
           {stepCount > 1 && activeStep > 0 ? (
             <button
               type="button"

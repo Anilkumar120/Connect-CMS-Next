@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { themeIcons } from "./theme-icons";
 
 type VideoProvider = "auto" | "youtube" | "vimeo" | "dailymotion" | "videopress" | "self-hosted";
 
@@ -40,6 +41,11 @@ type BuilderVideoPlayerProps = {
   overlayColor?: string;
   playIconColor?: string;
   playIconSize?: number | string;
+  buttonStyle?: string;
+  playIconName?: string;
+  playButtonText?: string;
+  activeGlow?: boolean;
+  glowAnimationType?: string;
   className?: string;
   id?: string;
   style?: CSSProperties;
@@ -224,7 +230,7 @@ function colorWithOpacity(value: string | undefined, opacity: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${opacity})`;
 }
 
-export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
+function BuilderVideoPlayerContent(props: BuilderVideoPlayerProps) {
   const [playerVisible, setPlayerVisible] = useState(!(props.imageOverlay || props.lightbox));
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(true);
@@ -237,13 +243,8 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
   const overlayEnabled = Boolean(props.imageOverlay || props.lightbox);
   const playerTitle = "Embedded video player";
   const autoplay = Boolean(props.autoplay && (!isMobile || props.playOnMobile));
-  const resolved = useMemo(() => resolveSource({ ...props, autoplay }), [
-    props.source, props.url, props.startTime, props.endTime, autoplay,
-    props.muted, props.loop, props.controls, props.captions, props.privacyMode,
-    props.suggestedVideos, props.modestBranding, props.showTitle,
-    props.showPortrait, props.showByline, props.showInfo, props.showLogo,
-    props.controlsColor,
-  ]);
+  const playbackAutoplay = Boolean(autoplay || (props.lightbox && lightboxOpen));
+  const resolved = resolveSource({ ...props, autoplay: playbackAutoplay });
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");
@@ -252,11 +253,6 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
     query.addEventListener?.("change", update);
     return () => query.removeEventListener?.("change", update);
   }, []);
-
-  useEffect(() => {
-    setPlayerVisible(!(props.imageOverlay || props.lightbox));
-    setLightboxOpen(false);
-  }, [props.url, props.source, props.imageOverlay, props.lightbox, props.poster]);
 
   const onLoadedMetadata = () => {
     if (videoRef.current && start !== undefined && Number.isFinite(videoRef.current.duration)) {
@@ -287,8 +283,8 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
       src={resolved.url}
       poster={poster || undefined}
       controls={props.controls !== false}
-      autoPlay={autoplay}
-      muted={Boolean(props.muted || autoplay)}
+      autoPlay={playbackAutoplay}
+      muted={Boolean(props.muted || playbackAutoplay)}
       loop={Boolean(props.loop)}
       playsInline
       preload={(["auto", "metadata", "none"].includes(String(props.preload)) ? props.preload : "metadata") as "auto" | "metadata" | "none"}
@@ -313,15 +309,71 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
     </div>
   );
 
+  // Keep the video viewport dimensions authoritative. Builder style props are
+  // still applied, but cannot accidentally override the selected video aspect ratio.
   const containerStyle: CSSProperties = {
+    ...props.style,
     position: "relative",
-    width: "100%",
+    display: props.style?.display || "block",
+    width: props.style?.width || "100%",
+    height: props.style?.height || "auto",
     aspectRatio: ratio,
     minWidth: 0,
     overflow: "hidden",
     background: props.overlayColor || "#000000",
-    ...props.style,
   };
+
+  const PlayIcon = themeIcons[props.playIconName || "Play"] || themeIcons.Play;
+  const glowAnimation = props.activeGlow === false || props.glowAnimationType === "none" ? undefined : props.glowAnimationType === "pulse" ? "builder-video-pulse 1.6s ease-in-out infinite" : "builder-video-ripple 1.8s ease-out infinite";
+  const animationStyles = (
+    <style>{`@keyframes builder-video-ripple { 0% { transform: scale(.92); box-shadow: 0 0 0 0 rgba(255,255,255,.48); } 70% { transform: scale(1); box-shadow: 0 0 0 15px rgba(255,255,255,0); } 100% { transform: scale(.92); box-shadow: 0 0 0 0 rgba(255,255,255,0); } } @keyframes builder-video-pulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255,255,255,.22); } 50% { transform: scale(1.08); box-shadow: 0 0 18px 5px rgba(255,255,255,.35); } }`}</style>
+  );
+
+  const lightboxDialog = lightboxOpen ? (
+    <div role="dialog" aria-modal="true" aria-label="Video lightbox" onClick={() => setLightboxOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 100000, display: "grid", placeItems: "center", padding: 24, background: "rgba(0,0,0,.88)" }}>
+      <button type="button" aria-label="Close video" onClick={() => setLightboxOpen(false)} style={{ position: "absolute", top: 16, right: 16, width: 40, height: 40, border: 0, borderRadius: 999, background: "#ffffff", color: "#111827", fontSize: 24, cursor: "pointer" }}>×</button>
+      <div onClick={(event) => event.stopPropagation()} style={{ position: "relative", width: "min(1100px, 94vw)", aspectRatio: ratio, background: "#000" }}>
+        {player}
+      </div>
+    </div>
+  ) : null;
+
+  if (props.preview && props.lightbox) {
+    return (
+      <>
+        {animationStyles}
+        <div id={props.id} className={props.className} data-builder-node-id={props.nodeId} onMouseEnter={props.onMouseEnter} onMouseLeave={props.onMouseLeave} style={{ ...props.style, position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", width: "max-content", height: "auto", minWidth: 0, minHeight: 0, aspectRatio: "auto", overflow: "visible", background: "transparent" }}>
+          {props.playIcon !== false ? (
+            <span aria-label={props.buttonStyle === "text" ? props.playButtonText || "Play Video" : "Popup video"} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: props.buttonStyle === "text" ? "auto" : cssSize(props.playIconSize, "64px"), minWidth: props.buttonStyle === "text" ? undefined : cssSize(props.playIconSize, "64px"), height: props.buttonStyle === "text" ? "auto" : cssSize(props.playIconSize, "64px"), padding: props.buttonStyle === "text" ? "10px 16px" : 0, borderRadius: props.buttonStyle === "text" ? 8 : "50%", color: props.playIconColor || "#ffffff", background: "rgba(0,0,0,.48)", fontSize: 13, lineHeight: 1, animation: glowAnimation }}>
+              {props.buttonStyle === "text" ? (props.playButtonText || "Play Video") : PlayIcon ? <PlayIcon size={Math.max(20, Math.min(38, Number.parseFloat(cssSize(props.playIconSize, "64px")) * 0.52 || 30))} aria-hidden="true" /> : "▶"}
+            </span>
+          ) : null}
+        </div>
+      </>
+    );
+  }
+
+  // Popup mode intentionally mirrors the compact Builder-canvas trigger.
+  // The public page must not reserve a full-width 16:9 player until the user opens it.
+  if (props.lightbox) {
+    return (
+      <>
+        {animationStyles}
+        <div id={props.id} className={props.className} data-builder-node-id={props.nodeId} onMouseEnter={props.onMouseEnter} onMouseLeave={props.onMouseLeave} style={{ ...props.style, position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", width: "max-content", maxWidth: "100%", height: "auto", minWidth: 0, minHeight: 0, aspectRatio: "auto", overflow: "visible", background: "transparent" }}>
+          <button
+            type="button"
+            data-builder-video-trigger="true"
+            onClick={() => setLightboxOpen(true)}
+            aria-label={props.buttonStyle === "text" ? props.playButtonText || "Play Video" : "Open video"}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: props.buttonStyle === "text" ? "auto" : cssSize(props.playIconSize, "64px"), minWidth: props.buttonStyle === "text" ? 0 : cssSize(props.playIconSize, "64px"), height: props.buttonStyle === "text" ? "auto" : cssSize(props.playIconSize, "64px"), minHeight: props.buttonStyle === "text" ? 0 : cssSize(props.playIconSize, "64px"), padding: props.buttonStyle === "text" ? "10px 16px" : 0, border: 0, borderRadius: props.buttonStyle === "text" ? 8 : "50%", cursor: "pointer", appearance: "none", WebkitAppearance: "none", position: "relative", zIndex: 1, color: props.playIconColor || "#ffffff", background: "rgba(0,0,0,.48)", fontSize: 13, lineHeight: 1, animation: glowAnimation, boxSizing: "border-box" }}
+          >
+            {props.playIcon !== false ? (props.buttonStyle === "text" ? (props.playButtonText || "Play Video") : PlayIcon ? <PlayIcon size={Math.max(20, Math.min(38, Number.parseFloat(cssSize(props.playIconSize, "64px")) * 0.52 || 30))} aria-hidden="true" style={{ display: "block", flexShrink: 0 }} /> : "▶") : <span style={{ width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>Open video</span>}
+          </button>
+        </div>
+        {lightboxDialog}
+      </>
+    );
+  }
 
   const playOverlay = overlayEnabled && !playerVisible ? (
     <button
@@ -330,11 +382,11 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
       aria-label="Play video"
       style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", width: "100%", height: "100%", padding: 0, border: 0, cursor: "pointer", background: "transparent" }}
     >
-      {props.imageOverlay && poster ? <img src={poster} alt="" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", zIndex: 0 }} /> : null}
+      {(props.imageOverlay || props.lightbox) && poster ? <img src={poster} alt="" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", zIndex: 0 }} /> : null}
       <span style={{ position: "absolute", inset: 0, background: colorWithOpacity(props.overlayColor, overlayOpacity) }} />
       {props.playIcon !== false ? (
-        <span style={{ position: "relative", zIndex: 1, width: cssSize(props.playIconSize, "64px"), height: cssSize(props.playIconSize, "64px"), display: "grid", placeItems: "center", borderRadius: "50%", color: props.playIconColor || "#ffffff", background: "rgba(0,0,0,.48)", fontSize: 30, lineHeight: 1 }}>
-          Ã¢â€“Â¶
+        <span style={{ position: "relative", zIndex: 1, width: cssSize(props.playIconSize, "64px"), minWidth: cssSize(props.playIconSize, "64px"), height: cssSize(props.playIconSize, "64px"), display: "grid", placeItems: "center", borderRadius: "50%", color: props.playIconColor || "#ffffff", background: "rgba(0,0,0,.48)", fontSize: 13, lineHeight: 1, animation: glowAnimation, boxShadow: props.activeGlow === false ? "none" : "0 0 0 0 rgba(255,255,255,.4)" }}>
+          {props.buttonStyle === "text" ? (props.playButtonText || "Play Video") : PlayIcon ? <PlayIcon size={Math.max(20, Math.min(38, Number.parseFloat(cssSize(props.playIconSize, "64px")) * 0.52 || 30))} aria-hidden="true" /> : "▶"}
         </span>
       ) : null}
     </button>
@@ -342,18 +394,25 @@ export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
 
   return (
     <>
+      {animationStyles}
       <div id={props.id} className={props.className} data-builder-node-id={props.nodeId} onMouseEnter={props.onMouseEnter} onMouseLeave={props.onMouseLeave} style={containerStyle}>
         {playerVisible ? player : null}
         {playOverlay}
       </div>
-      {lightboxOpen ? (
-        <div role="dialog" aria-modal="true" aria-label="Video lightbox" onClick={() => setLightboxOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 100000, display: "grid", placeItems: "center", padding: 24, background: "rgba(0,0,0,.88)" }}>
-          <button type="button" aria-label="Close video" onClick={() => setLightboxOpen(false)} style={{ position: "absolute", top: 16, right: 16, width: 40, height: 40, border: 0, borderRadius: 999, background: "#ffffff", color: "#111827", fontSize: 24, cursor: "pointer" }}>Ãƒâ€”</button>
-          <div onClick={(event) => event.stopPropagation()} style={{ position: "relative", width: "min(1100px, 94vw)", aspectRatio: ratio, background: "#000" }}>
-            {player}
-          </div>
-        </div>
-      ) : null}
+      {lightboxDialog}
     </>
   );
+}
+
+
+export default function BuilderVideoPlayer(props: BuilderVideoPlayerProps) {
+  const playerStateKey = JSON.stringify([
+    props.url || "",
+    props.source || "",
+    Boolean(props.imageOverlay),
+    Boolean(props.lightbox),
+    props.poster || "",
+  ]);
+
+  return <BuilderVideoPlayerContent key={playerStateKey} {...props} />;
 }
